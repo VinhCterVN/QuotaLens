@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'design.dart';
@@ -12,11 +13,15 @@ class TrendPanel extends StatelessWidget {
     required this.subtitle,
     required this.readings,
     this.showForecast = false,
+    this.popupHeight,
   });
   final String title;
   final String subtitle;
   final List<QuotaReading> readings;
   final bool showForecast;
+
+  /// Chart height inside the popup; null on the page.
+  final double? popupHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -44,82 +49,341 @@ class TrendPanel extends StatelessWidget {
         forecast = duration;
       }
     }
-    return Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+    return ChartPanel(
+      title: title,
+      subtitle: subtitle,
+      onExpand: popupHeight != null
+          ? null
+          : () => showChartPopup(
+              context,
+              .6,
+              (context, height) => TrendPanel(
+                title: title,
+                subtitle: subtitle,
+                readings: readings,
+                showForecast: showForecast,
+                popupHeight: height,
               ),
-              if (latest != null)
-                Text(
-                  '${latest.remaining}% last',
-                  style: mono(
-                    context,
-                    color: context.tone(quotaTone(latest.remaining)).$1,
-                  ),
-                ),
-            ],
-          ),
-          Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 16),
-          if (sorted.isEmpty)
-            const SizedBox(
+            ),
+      builder: (context, zoom) => latest == null
+          ? const SizedBox(
               height: 96,
               child: Center(child: Text('No readings in this range.')),
             )
-          else ...[
-            _PercentAxis(
-              height: 92,
-              child: Semantics(
-                label:
-                    'Quota history, ${sorted.length} readings. Last reading ${latest?.remaining} percent.',
-                child: CustomPaint(
-                  painter: _TrendPainter(
-                    sorted,
-                    context.colors.primary,
-                    context.colors.outlineVariant,
-                    forecast,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: '●  ',
-                          style: TextStyle(color: context.colors.primary),
+                _PercentAxis(
+                  height: popupHeight ?? 92,
+                  view: zoom.value,
+                  child: _ChartTouch(
+                    zoom: zoom,
+                    child: Semantics(
+                      label:
+                          'Quota history, ${sorted.length} readings. Last reading ${latest.remaining} percent.',
+                      child: CustomPaint(
+                        size: Size.infinite,
+                        painter: _TrendPainter(
+                          sorted,
+                          context.colors.primary,
+                          context.colors.outlineVariant,
+                          forecast,
+                          zoom.value,
                         ),
-                        const TextSpan(text: 'Recorded'),
-                      ],
+                      ),
                     ),
-                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
-                if (forecast != null)
-                  Text(
-                    'Est. 0% in ${forecast.inMinutes}m',
-                    style: mono(context),
-                  ),
+                _TimeAxis(
+                  from: sorted.first.recordedAt,
+                  to: latest.recordedAt.add(forecast ?? Duration.zero),
+                  view: zoom.value,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '●  ',
+                              style: TextStyle(color: context.colors.primary),
+                            ),
+                            const TextSpan(text: 'Recorded  '),
+                            TextSpan(
+                              text: '${latest.remaining}% last',
+                              style: mono(
+                                context,
+                                color: context
+                                    .tone(quotaTone(latest.remaining))
+                                    .$1,
+                              ),
+                            ),
+                          ],
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    if (forecast != null)
+                      Text(
+                        'Est. 0% in ${forecast.inMinutes}m',
+                        style: mono(context),
+                      ),
+                  ],
+                ),
               ],
             ),
-          ],
-        ],
-      ),
     );
   }
 }
+
+/// The part of a chart on screen, as fractions of its time (x) and percent (y)
+/// axes.
+class ChartZoom extends ValueNotifier<Rect> {
+  ChartZoom() : super(full);
+  static const full = Rect.fromLTWH(0, 0, 1, 1);
+
+  bool get active => value != full;
+  void reset() => value = full;
+
+  /// Follows two fingers from [before] to [after] on a plot of [size]. Each
+  /// axis zooms by itself, and what is between the fingers stays there.
+  void pinch((Offset, Offset) before, (Offset, Offset) after, Size size) {
+    (double, double) axis(
+      double start,
+      double extent,
+      double length,
+      double least,
+      double Function(Offset) along,
+    ) {
+      final (a, b) = (along(before.$1), along(before.$2));
+      final (c, d) = (along(after.$1), along(after.$2));
+      final (was, isNow) = ((a - b).abs(), (c - d).abs());
+      // Fingers level on this axis would make tiny moves zoom wildly.
+      final scale = was < 32 || isNow < 32 ? 1.0 : was / isNow;
+      final next = (extent * scale).clamp(least, 1.0);
+      final held = start + extent * (a + b) / 2 / length;
+      return ((held - next * (c + d) / 2 / length).clamp(0.0, 1 - next), next);
+    }
+
+    final (left, width) = axis(
+      value.left,
+      value.width,
+      size.width,
+      1 / 20,
+      (at) => at.dx,
+    );
+    final (top, height) = axis(
+      value.top,
+      value.height,
+      size.height,
+      1 / 10,
+      (at) => at.dy,
+    );
+    value = Rect.fromLTWH(left, top, width, height);
+  }
+}
+
+/// Wins the touch from the page scroll once a second finger is down.
+class _TwoFingerRecognizer extends OneSequenceGestureRecognizer {
+  int _down = 0;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    if (++_down >= 2) resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _down--;
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
+
+  @override
+  String get debugDescription => 'two fingers';
+}
+
+/// One finger reads the chart, two fingers zoom and drag it.
+class _ChartTouch extends StatefulWidget {
+  const _ChartTouch({required this.child, this.zoom, this.onTouch});
+  final Widget child;
+  final ChartZoom? zoom;
+
+  /// Touched position on the time axis, from 0 to 1.
+  final ValueChanged<double?>? onTouch;
+
+  @override
+  State<_ChartTouch> createState() => _ChartTouchState();
+}
+
+class _ChartTouchState extends State<_ChartTouch> {
+  final fingers = <int, Offset>{};
+  bool pinched = false;
+
+  void read(Offset at) {
+    final view = widget.zoom?.value ?? ChartZoom.full;
+    widget.onTouch?.call(
+      view.left + view.width * (at.dx / context.size!.width).clamp(0, 1),
+    );
+  }
+
+  void down(PointerDownEvent event) {
+    fingers[event.pointer] = event.localPosition;
+    if (fingers.length > 1 && widget.zoom != null) {
+      pinched = true;
+      widget.onTouch?.call(null);
+    } else {
+      read(event.localPosition);
+    }
+  }
+
+  void move(PointerMoveEvent event) {
+    if (!fingers.containsKey(event.pointer)) return;
+    final before = fingers.values.toList();
+    fingers[event.pointer] = event.localPosition;
+    if (!pinched) {
+      read(event.localPosition);
+    } else if (fingers.length == 2) {
+      final after = fingers.values.toList();
+      widget.zoom?.pinch(
+        (before[0], before[1]),
+        (after[0], after[1]),
+        context.size!,
+      );
+    }
+  }
+
+  void up(PointerEvent event) {
+    fingers.remove(event.pointer);
+    if (fingers.isEmpty) pinched = false;
+    widget.onTouch?.call(null);
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: down,
+    onPointerMove: move,
+    onPointerUp: up,
+    onPointerCancel: up,
+    child: RawGestureDetector(
+      gestures: {
+        if (widget.zoom != null)
+          _TwoFingerRecognizer:
+              GestureRecognizerFactoryWithHandlers<_TwoFingerRecognizer>(
+                _TwoFingerRecognizer.new,
+                (_) {},
+              ),
+      },
+      child: widget.child,
+    ),
+  );
+}
+
+/// A card around a zoomable chart, on the page or in its popup.
+class ChartPanel extends StatefulWidget {
+  const ChartPanel({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.onExpand,
+    required this.builder,
+    this.subtitleLines,
+  });
+  final String title, subtitle;
+  final int? subtitleLines;
+
+  /// Null in the popup, which gets a close button instead.
+  final VoidCallback? onExpand;
+  final Widget Function(BuildContext context, ChartZoom zoom) builder;
+
+  @override
+  State<ChartPanel> createState() => _ChartPanelState();
+}
+
+class _ChartPanelState extends State<ChartPanel> {
+  final zoom = ChartZoom();
+
+  @override
+  void dispose() {
+    zoom.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    child: ListenableBuilder(
+      listenable: zoom,
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (zoom.active)
+                IconButton(
+                  tooltip: 'Reset zoom',
+                  onPressed: zoom.reset,
+                  icon: const Icon(Icons.zoom_out_map, size: 21),
+                ),
+              IconButton(
+                tooltip: widget.onExpand == null
+                    ? 'Close chart'
+                    : 'Expand chart',
+                onPressed: widget.onExpand ?? () => Navigator.pop(context),
+                icon: Icon(
+                  widget.onExpand == null ? Icons.close : Icons.open_in_full,
+                  size: 21,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            widget.subtitle,
+            maxLines: widget.subtitleLines,
+            overflow: widget.subtitleLines == null
+                ? null
+                : TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          widget.builder(context, zoom),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Shows a chart over the whole app; the chart gets [share] of the height.
+Future<void> showChartPopup(
+  BuildContext context,
+  double share,
+  Widget Function(BuildContext context, double height) builder,
+) => showDialog<void>(
+  context: context,
+  builder: (context) => Dialog(
+    insetPadding: const EdgeInsets.all(12),
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    child: LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: builder(context, math.max(220, box.maxHeight * share)),
+      ),
+    ),
+  ),
+);
 
 bool _resetBetween(QuotaReading earlier, QuotaReading later) =>
     earlier.resetsAt?.isBefore(later.recordedAt) == true;
@@ -134,8 +398,13 @@ void _drawGrid(Canvas canvas, Size size, Color color) {
 
 /// Percent labels beside a plot, centred on its grid lines.
 class _PercentAxis extends StatelessWidget {
-  const _PercentAxis({required this.height, required this.child});
+  const _PercentAxis({
+    required this.height,
+    required this.view,
+    required this.child,
+  });
   final double height;
+  final Rect view;
   final Widget child;
 
   @override
@@ -148,8 +417,12 @@ class _PercentAxis extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            for (final label in ['100%', '50%', '0%'])
-              Text(label, style: mono(context, size: 10).copyWith(height: 1.3)),
+            for (final at in [view.top, view.center.dy, view.bottom])
+              Text(
+                // Always four wide, so zooming never resizes the plot.
+                '${(100 * (1 - at)).round()}%'.padLeft(4),
+                style: mono(context, size: 10).copyWith(height: 1.3),
+              ),
           ],
         ),
       ),
@@ -161,25 +434,85 @@ class _PercentAxis extends StatelessWidget {
   );
 }
 
+/// The times at both ends of the visible part of a chart.
+class _TimeAxis extends StatelessWidget {
+  const _TimeAxis({
+    required this.from,
+    required this.to,
+    required this.view,
+    this.endLabel,
+  });
+  final DateTime from, to;
+  final Rect view;
+
+  /// Replaces the time at the far end.
+  final String? endLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    String label(double at) => chartTime(
+      context,
+      from.add(to.difference(from) * at),
+      exact: view.width < 1,
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        for (final text in [
+          label(view.left),
+          // Rounding can leave the far end just short of 1.
+          view.right > .999 ? endLabel ?? label(1) : label(view.right),
+        ])
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Where a point at [time] (0 to 1) and [percent] is on a plot showing [view].
+Offset _place(Rect view, Size size, double time, num percent) => Offset(
+  size.width * (time - view.left) / view.width,
+  size.height * (1 - percent / 100 - view.top) / view.height,
+);
+
+/// Keeps zoomed lines inside the plot, with room for the dots on its edge.
+void _clipPlot(Canvas canvas, Size size) =>
+    canvas.clipRect((Offset.zero & size).inflate(4));
+
 class _TrendPainter extends CustomPainter {
-  const _TrendPainter(this.points, this.accent, this.grid, this.forecast);
+  const _TrendPainter(
+    this.points,
+    this.accent,
+    this.grid,
+    this.forecast,
+    this.view,
+  );
   final List<QuotaReading> points;
   final Color accent, grid;
   final Duration? forecast;
+  final Rect view;
 
   @override
   void paint(Canvas canvas, Size size) {
     _drawGrid(canvas, size, grid);
+    _clipPlot(canvas, size);
     final span = math.max(
       1,
       points.last.recordedAt.difference(points.first.recordedAt).inSeconds,
     );
     final scale = span + (forecast?.inSeconds ?? 0);
-    Offset offset(QuotaReading reading) => Offset(
-      size.width *
-          (reading.recordedAt.difference(points.first.recordedAt).inSeconds /
-              scale),
-      size.height * (1 - reading.remaining / 100),
+    Offset offset(QuotaReading reading) => _place(
+      view,
+      size,
+      reading.recordedAt.difference(points.first.recordedAt).inSeconds / scale,
+      reading.remaining,
     );
     final stroke = Paint()
       ..color = accent
@@ -216,7 +549,7 @@ class _TrendPainter extends CustomPainter {
     final last = offset(points.last);
     canvas.drawCircle(last, 3, stroke);
     if (forecast != null) {
-      final end = Offset(size.width, size.height);
+      final end = _place(view, size, 1, 0);
       for (var i = 0; i < 10; i += 2) {
         canvas.drawLine(
           Offset.lerp(last, end, i / 10)!,
@@ -232,7 +565,8 @@ class _TrendPainter extends CustomPainter {
       oldDelegate.points != points ||
       oldDelegate.accent != accent ||
       oldDelegate.grid != grid ||
-      oldDelegate.forecast != forecast;
+      oldDelegate.forecast != forecast ||
+      oldDelegate.view != view;
 }
 
 class ChartLine {
@@ -291,6 +625,7 @@ class LineChart extends StatelessWidget {
     this.empty = 'No readings in this range.',
     this.marker,
     this.onTouch,
+    this.zoom,
   });
   final List<ChartLine> lines;
   final DateTime from, to, now;
@@ -301,70 +636,59 @@ class LineChart extends StatelessWidget {
   final double? marker;
   final ValueChanged<double?>? onTouch;
 
+  /// Lets two fingers zoom the chart. The parent rebuilds when it changes.
+  final ChartZoom? zoom;
+
   @override
   Widget build(BuildContext context) {
     final small = Theme.of(context).textTheme.bodySmall;
+    final view = zoom?.value ?? ChartZoom.full;
     final blank = lines.every((line) => line.points.isEmpty);
     return Column(
       children: [
         _PercentAxis(
           height: height,
-          child: LayoutBuilder(
-            builder: (context, box) {
-              void touch(PointerEvent event) => onTouch?.call(
-                (event.localPosition.dx / box.maxWidth).clamp(0, 1),
-              );
-              return Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerDown: touch,
-                onPointerMove: touch,
-                onPointerUp: (_) => onTouch?.call(null),
-                onPointerCancel: (_) => onTouch?.call(null),
-                child: Semantics(
-                  label: 'Quota history, ${lines.length} lines',
-                  child: CustomPaint(
-                    size: Size.infinite,
-                    painter: _LinesPainter(
-                      lines,
-                      from,
-                      to,
-                      context.colors.outlineVariant,
-                      marker,
-                      context.colors.onSurfaceVariant,
-                    ),
-                    child: blank
-                        ? Center(
-                            child: ColoredBox(
-                              // Hides the grid line behind the words.
-                              color: context.colors.surface,
-                              child: Text(
-                                ' $empty ',
-                                textAlign: TextAlign.center,
-                                style: small,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
+          view: view,
+          child: _ChartTouch(
+            zoom: zoom,
+            onTouch: onTouch,
+            child: Semantics(
+              label: 'Quota history, ${lines.length} lines',
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _LinesPainter(
+                  lines,
+                  from,
+                  to,
+                  context.colors.outlineVariant,
+                  marker,
+                  context.colors.onSurfaceVariant,
+                  view,
                 ),
-              );
-            },
+                child: blank
+                    ? Center(
+                        child: ColoredBox(
+                          // Hides the grid line behind the words.
+                          color: context.colors.surface,
+                          child: Text(
+                            ' $empty ',
+                            textAlign: TextAlign.center,
+                            style: small,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ),
           ),
         ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(chartTime(context, from), style: small),
-            Text(
-              to.isBefore(now)
-                  ? chartTime(
-                      context,
-                      to.subtract(const Duration(milliseconds: 1)),
-                    )
-                  : 'Now',
-              style: small,
-            ),
-          ],
+        _TimeAxis(
+          from: from,
+          to: to,
+          view: view,
+          endLabel: to.isBefore(now)
+              ? chartTime(context, to.subtract(const Duration(milliseconds: 1)))
+              : 'Now',
         ),
       ],
     );
@@ -403,19 +727,24 @@ class _LinesPainter extends CustomPainter {
     this.grid,
     this.marker,
     this.markerColor,
+    this.view,
   );
   final List<ChartLine> lines;
   final DateTime from, to;
   final Color grid, markerColor;
   final double? marker;
+  final Rect view;
 
   @override
   void paint(Canvas canvas, Size size) {
     _drawGrid(canvas, size, grid);
+    _clipPlot(canvas, size);
     final span = math.max(1, to.difference(from).inSeconds);
-    Offset offset(QuotaReading reading) => Offset(
-      size.width * reading.recordedAt.difference(from).inSeconds / span,
-      size.height * (1 - reading.remaining / 100),
+    Offset offset(QuotaReading reading) => _place(
+      view,
+      size,
+      reading.recordedAt.difference(from).inSeconds / span,
+      reading.remaining,
     );
     for (final line in lines) {
       if (line.points.isEmpty) continue;
@@ -448,7 +777,7 @@ class _LinesPainter extends CustomPainter {
       canvas.drawCircle(offset(line.points.last), 4, fill);
     }
     if (marker case final marker?) {
-      final x = size.width * marker;
+      final x = _place(view, size, marker, 0).dx;
       canvas.drawLine(
         Offset(x, 0),
         Offset(x, size.height),

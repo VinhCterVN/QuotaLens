@@ -173,6 +173,12 @@ void main() {
       await _showEveryChart(tester, router);
       router.go('/analytics');
       await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byTooltip('Expand chart').at(i));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Close chart'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.byType(PickerPill).first);
       await tester.pumpAndSettle();
       // Sheets cover the tab bar.

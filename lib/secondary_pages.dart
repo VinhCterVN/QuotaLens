@@ -387,6 +387,30 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
       }
     }
     final peak = activity.reduce((a, b) => a > b ? a : b);
+    CombinedChart combined(
+      TrackerState state, {
+      VoidCallback? onExpand,
+      double height = 160,
+    }) => CombinedChart(
+      // A new range starts unzoomed.
+      key: ValueKey((range, custom)),
+      state: state,
+      accounts: accounts,
+      now: now,
+      start: start,
+      end: end,
+      height: height,
+      onExpand: onExpand,
+      onToggle: (line) {
+        // Read now, so two quick taps both count.
+        final current = ref.read(trackerProvider);
+        final flipped = [...current.flippedLines];
+        if (!flipped.remove(line)) flipped.add(line);
+        ref
+            .read(trackerProvider.notifier)
+            .update(current.copyWith(flippedLines: flipped));
+      },
+    );
     return Column(
       children: [
         QuotaHeader(
@@ -516,27 +540,31 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                 Panel(child: SnapshotTile(selected, now))
               else
                 TrendPanel(
+                  key: ValueKey((
+                    active.key,
+                    selected?.bucketId ?? bucket,
+                    range,
+                    custom,
+                  )),
                   title: 'Remaining quota over time',
                   subtitle:
                       '${state.accountTitle(active)} · ${selected?.label ?? bucket.label} quota',
                   readings: points,
                   showForecast: true,
                 ),
-              CombinedChart(
-                state: state,
-                accounts: accounts,
-                now: now,
-                start: start,
-                end: end,
-                onToggle: (line) {
-                  // Read now, so two quick taps both count.
-                  final current = ref.read(trackerProvider);
-                  final flipped = [...current.flippedLines];
-                  if (!flipped.remove(line)) flipped.add(line);
-                  ref
-                      .read(trackerProvider.notifier)
-                      .update(current.copyWith(flippedLines: flipped));
-                },
+              combined(
+                state,
+                onExpand: () => showChartPopup(
+                  context,
+                  .45,
+                  // Watches the state itself, so its switches work.
+                  (context, height) => Consumer(
+                    builder: (context, ref, _) => combined(
+                      ref.watch(trackerViewProvider),
+                      height: height,
+                    ),
+                  ),
+                ),
               ),
               Panel(
                 child: Column(

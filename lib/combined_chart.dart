@@ -17,11 +17,17 @@ class CombinedChart extends StatefulWidget {
     required this.start,
     required this.end,
     required this.onToggle,
+    this.onExpand,
+    this.height = 160,
   });
   final TrackerState state;
   final List<QuotaAccount> accounts;
   final DateTime now, start, end;
   final ValueChanged<String> onToggle;
+
+  /// Null in the popup.
+  final VoidCallback? onExpand;
+  final double height;
 
   @override
   State<CombinedChart> createState() => _CombinedChartState();
@@ -80,30 +86,24 @@ class _CombinedChartState extends State<CombinedChart> {
             time,
           );
     final cell = MediaQuery.textScalerOf(context).scale(44) + 26;
-    return Panel(
-      child: Column(
+    return ChartPanel(
+      title: 'All quotas together',
+      subtitle: time == null
+          ? 'Touch the chart for past values'
+          : '% remaining · ${chartTime(context, time, exact: true)}',
+      // One line, so the chart stays put under the finger.
+      subtitleLines: 1,
+      onExpand: widget.onExpand,
+      builder: (context, zoom) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'All quotas together',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          Text(
-            time == null
-                ? 'Touch the chart for past values'
-                : '% remaining · ${chartTime(context, time, exact: true)}',
-            // One line, so the chart stays put under the finger.
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: small,
-          ),
-          const SizedBox(height: 16),
           LineChart(
             lines: lines,
             from: from,
             to: widget.end,
             now: widget.now,
-            height: 160,
+            height: widget.height,
+            zoom: zoom,
             marker: touch,
             onTouch: (value) => setState(() => touch = value),
             empty: lines.isEmpty

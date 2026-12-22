@@ -7,6 +7,7 @@ An Android app that shows how much of your Claude, ChatGPT and Antigravity subsc
 - Session and weekly limits for each account, with reset countdowns
 - Several Claude or ChatGPT accounts side by side
 - History, analytics and a depletion estimate, with every account on one chart and a switch for each line
+- Charts you can zoom and drag with two fingers, or open in a large popup
 - Overview cards as bars, progress rings, pie charts or a line chart
 - Strip, small, medium and large home-screen widgets that adapt when resized, with a live reset countdown and light, dark or automatic theme
 - Low-quota, reset and stale-reading alerts

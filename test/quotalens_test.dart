@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quotalens/combined_chart.dart';
 import 'package:quotalens/design.dart';
 import 'package:quotalens/main.dart';
 import 'package:quotalens/provider_pages.dart';
@@ -181,6 +182,102 @@ void main() {
     await touch.up();
     await tester.pump();
     expect(tester.widget<Text>(values).data, current);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('charts zoom and drag with two fingers and open in a popup', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    // Short, so the page can scroll.
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final prefs = await preferences(
+      const TrackerState(onboarded: true, sample: true),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+        child: const MainApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analytics').last);
+    await tester.pumpAndSettle();
+    final chart = find.byType(LineChart);
+    await tester.ensureVisible(chart);
+    await tester.pumpAndSettle();
+    Rect view() => tester.widget<LineChart>(chart.last).zoom!.value;
+    final box = tester.getRect(chart);
+    final middle = box.center;
+
+    final one = await tester.startGesture(middle - const Offset(40, 40));
+    final two = await tester.startGesture(middle + const Offset(40, 40));
+    for (var i = 0; i < 10; i++) {
+      await one.moveBy(const Offset(-4, 0));
+      await two.moveBy(const Offset(4, 0));
+      await tester.pump();
+    }
+    // Only the axis the fingers spread along zooms.
+    expect(view().width, closeTo(.5, .01));
+    expect(view().height, 1);
+    for (var i = 0; i < 10; i++) {
+      await one.moveBy(const Offset(0, -4));
+      await two.moveBy(const Offset(0, 4));
+      await tester.pump();
+    }
+    expect(view().height, closeTo(.5, .01));
+    final zoomed = view();
+    for (var i = 0; i < 10; i++) {
+      await one.moveBy(const Offset(3, 3));
+      await two.moveBy(const Offset(3, 3));
+      await tester.pump();
+    }
+    // Dragging moves the view without zooming or scrolling the page.
+    expect(view().left, lessThan(zoomed.left - .02));
+    expect(view().top, lessThan(zoomed.top - .02));
+    expect(view().width, closeTo(zoomed.width, .001));
+    await one.up();
+    await two.up();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(chart), box);
+
+    await tester.ensureVisible(find.byTooltip('Reset zoom'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Reset zoom'));
+    await tester.pumpAndSettle();
+    expect(view(), ChartZoom.full);
+    expect(find.byTooltip('Reset zoom'), findsNothing);
+
+    // One finger still scrolls the page.
+    final top = tester.getRect(chart).top;
+    await tester.drag(chart, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(chart).top, lessThan(top));
+
+    final expand = find.descendant(
+      of: find.byType(CombinedChart),
+      matching: find.byTooltip('Expand chart'),
+    );
+    await tester.ensureVisible(expand);
+    await tester.pumpAndSettle();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(chart.last).height, greaterThan(box.height * 1.5));
+    final lines = tester.widget<LineChart>(chart.last).lines.length;
+    final toggle = find.bySemanticsLabel(RegExp('^Claude Session line')).last;
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<LineChart>(chart.last).lines.length, lines - 1);
+    await tester.ensureVisible(find.byTooltip('Close chart'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close chart'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
     semantics.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
   });
