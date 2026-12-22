@@ -52,3 +52,6 @@ app.*.map.json
 *.sqlite3*
 __pycache__/
 /graphify-out/
+AGENTS.md
+/docs/superpowers/
+/docs/images/
