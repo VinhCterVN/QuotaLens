@@ -2,6 +2,12 @@
 
 An Android app that shows how much of your Claude, ChatGPT and Antigravity subscription quota is left, and when each window resets.
 
+<p align="center">
+  <img src="docs/images/overview.png" width="30%" alt="Overview page with quota rings for each provider">
+  <img src="docs/images/analytics.png" width="30%" alt="Analytics page with quota history charts">
+  <img src="docs/images/settings.png" width="30%" alt="Settings page with a live card preview">
+</p>
+
 ## Features
 
 - Session and weekly limits for each account, with reset countdowns
