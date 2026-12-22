@@ -50,6 +50,13 @@ Future<void> _showEveryChart(WidgetTester tester, GoRouter router) async {
       await tester.pumpAndSettle();
       expect(find.byType(QuotaChart), findsWidgets);
     }
+    if (chart == OverviewChart.doubleRing) {
+      await tester.tap(find.text('Weekly ring color'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Violet'));
+      await tester.pumpAndSettle();
+      expect(container.read(trackerProvider).weeklyColor, 6);
+    }
   }
 }
 

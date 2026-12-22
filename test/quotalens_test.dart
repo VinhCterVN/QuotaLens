@@ -284,14 +284,18 @@ void main() {
 
   test('display choices survive a restart and old data gets defaults', () {
     const chosen = TrackerState(
-      overviewChart: OverviewChart.pie,
+      overviewChart: OverviewChart.doubleRing,
+      sessionColor: 6,
+      weeklyColor: 2,
       titleWeight: 700,
     );
     final restored = TrackerState.decode(chosen.encode());
-    expect(restored.overviewChart, OverviewChart.pie);
+    expect(restored.overviewChart, OverviewChart.doubleRing);
+    expect((restored.sessionColor, restored.weeklyColor), (6, 2));
     expect(restored.titleWeight, 700);
     final old = TrackerState.decode('{"onboarded":true}');
     expect((old.overviewChart, old.titleWeight), (OverviewChart.bars, 800));
+    expect((old.sessionColor, old.weeklyColor), (0, 1));
     expect(
       quotaTheme(Brightness.light, 0, 700).textTheme.headlineSmall?.fontWeight,
       FontWeight.w700,

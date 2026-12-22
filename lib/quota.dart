@@ -140,6 +140,7 @@ const defaultRules = [
 enum OverviewChart {
   bars('Bars'),
   rings('Progress rings'),
+  doubleRing('Double ring'),
   pie('Pie charts'),
   line('Line chart');
 
@@ -160,6 +161,8 @@ class TrackerState {
     this.accent = 0,
     this.compact = false,
     this.overviewChart = OverviewChart.bars,
+    this.sessionColor = 0,
+    this.weeklyColor = 1,
     this.titleWeight = 800,
     this.flippedLines = const [],
     this.services = QuotaService.values,
@@ -183,6 +186,9 @@ class TrackerState {
   final int accent;
   final bool compact;
   final OverviewChart overviewChart;
+
+  /// Double ring colours, as chart colour slots.
+  final int sessionColor, weeklyColor;
 
   /// Font weight of page titles: 600, 700 or 800.
   final int titleWeight;
@@ -210,6 +216,8 @@ class TrackerState {
     int? accent,
     bool? compact,
     OverviewChart? overviewChart,
+    int? sessionColor,
+    int? weeklyColor,
     int? titleWeight,
     List<String>? flippedLines,
     List<QuotaService>? services,
@@ -230,6 +238,8 @@ class TrackerState {
     accent: accent ?? this.accent,
     compact: compact ?? this.compact,
     overviewChart: overviewChart ?? this.overviewChart,
+    sessionColor: sessionColor ?? this.sessionColor,
+    weeklyColor: weeklyColor ?? this.weeklyColor,
     titleWeight: titleWeight ?? this.titleWeight,
     flippedLines: flippedLines ?? this.flippedLines,
     services: services ?? this.services,
@@ -402,6 +412,8 @@ class TrackerState {
     'accent': accent,
     'compact': compact,
     'overviewChart': overviewChart.name,
+    'sessionColor': sessionColor,
+    'weeklyColor': weeklyColor,
     'titleWeight': titleWeight,
     'flippedLines': flippedLines,
     'services': services.map((service) => service.name).toList(),
@@ -430,6 +442,8 @@ class TrackerState {
       overviewChart: OverviewChart.values.byName(
         json['overviewChart'] as String? ?? 'bars',
       ),
+      sessionColor: (json['sessionColor'] as int? ?? 0).clamp(0, 7),
+      weeklyColor: (json['weeklyColor'] as int? ?? 1).clamp(0, 7),
       titleWeight: (json['titleWeight'] as int? ?? 800).clamp(600, 800),
       flippedLines: (json['flippedLines'] as List?)?.cast<String>() ?? const [],
       services:

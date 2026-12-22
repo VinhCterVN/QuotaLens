@@ -786,7 +786,9 @@ class QuotaChart extends StatelessWidget {
       (session?.displayLabel ?? 'Session', session),
       ('Weekly', weekly),
     ];
-    Widget cell(String label, QuotaReading? reading) {
+    final sessionColor = context.series(state.sessionColor);
+    final weeklyColor = context.series(state.weeklyColor);
+    Widget cell(String label, QuotaReading? reading, Color ringColor) {
       final percent = currentPercent(reading, now);
       final caption = _WindowRow(label, percent, compact: true);
       return switch (style) {
@@ -806,6 +808,13 @@ class QuotaChart extends StatelessWidget {
         OverviewChart.pie => Column(
           children: [QuotaPie(percent), const SizedBox(height: 8), caption],
         ),
+        OverviewChart.doubleRing => Row(
+          children: [
+            LineSwatch(ringColor),
+            const SizedBox(width: 8),
+            Expanded(child: caption),
+          ],
+        ),
         OverviewChart.line => Row(
           children: [
             LineSwatch(
@@ -819,11 +828,34 @@ class QuotaChart extends StatelessWidget {
       };
     }
 
+    final first = cell(cells[0].$1, cells[0].$2, sessionColor);
+    final second = cell(cells[1].$1, cells[1].$2, weeklyColor);
+    if (style == OverviewChart.doubleRing) {
+      return Row(
+        children: [
+          // The rows beside it already read out both values.
+          ExcludeSemantics(
+            child: DoubleRing(
+              outer: currentPercent(session, now),
+              inner: currentPercent(weekly, now),
+              outerColor: sessionColor,
+              innerColor: weeklyColor,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              children: [first, const SizedBox(height: 12), second],
+            ),
+          ),
+        ],
+      );
+    }
     final row = Row(
       children: [
-        Expanded(child: cell(cells[0].$1, cells[0].$2)),
+        Expanded(child: first),
         const SizedBox(width: 12),
-        Expanded(child: cell(cells[1].$1, cells[1].$2)),
+        Expanded(child: second),
       ],
     );
     if (style != OverviewChart.line) return row;

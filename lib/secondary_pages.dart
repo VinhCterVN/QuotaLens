@@ -918,6 +918,31 @@ class SettingsPage extends ConsumerWidget {
                         ),
                       ),
                     ),
+                    if (state.overviewChart == OverviewChart.doubleRing)
+                      for (final (title, current, change) in [
+                        (
+                          '5-hour ring color',
+                          state.sessionColor,
+                          (int value) => state.copyWith(sessionColor: value),
+                        ),
+                        (
+                          'Weekly ring color',
+                          state.weeklyColor,
+                          (int value) => state.copyWith(weeklyColor: value),
+                        ),
+                      ]) ...[
+                        const Divider(),
+                        _ChoiceTile(
+                          title: title,
+                          values: {
+                            for (var i = 0; i < seriesNames.length; i++) i,
+                          },
+                          current: current,
+                          label: (value) => seriesNames[value],
+                          swatch: context.series,
+                          onChanged: (value) => tracker.update(change(value)),
+                        ),
+                      ],
                     const Divider(),
                     _ChoiceTile(
                       title: 'Page title weight',
@@ -1069,6 +1094,7 @@ class _ChoiceTile extends StatelessWidget {
     required this.current,
     required this.label,
     required this.onChanged,
+    this.swatch,
   });
   final String title;
   final Set<int> values;
@@ -1076,12 +1102,27 @@ class _ChoiceTile extends StatelessWidget {
   final String Function(int value) label;
   final ValueChanged<int> onChanged;
 
+  /// The colour a value stands for, when the choice is a colour.
+  final Color Function(int value)? swatch;
+
+  Widget _dot(int value) =>
+      CircleAvatar(radius: 10, backgroundColor: swatch!(value));
+
   @override
   Widget build(BuildContext context) => ListTile(
     contentPadding: EdgeInsets.zero,
     title: Text(title),
     subtitle: Text(label(current)),
-    trailing: const Icon(Icons.expand_more),
+    trailing: swatch == null
+        ? const Icon(Icons.expand_more)
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _dot(current),
+              const SizedBox(width: 8),
+              const Icon(Icons.expand_more),
+            ],
+          ),
     onTap: () async {
       final options = {...values, current}.toList()..sort();
       final index = await pickOption(
@@ -1089,6 +1130,7 @@ class _ChoiceTile extends StatelessWidget {
         title: title,
         options: options.map(label).toList(),
         selected: options.indexOf(current),
+        leading: swatch == null ? null : (index) => _dot(options[index]),
       );
       if (index != null) onChanged(options[index]);
     },

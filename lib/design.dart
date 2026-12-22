@@ -13,6 +13,18 @@ const _series = [
   (Color(0xff6a4ce2), Color(0xff9887ef)),
   (Color(0xffec4647), Color(0xffeb6263)),
 ];
+
+/// Names of the chart colours, in the same order.
+const seriesNames = [
+  'Orange',
+  'Blue',
+  'Teal',
+  'Amber',
+  'Pink',
+  'Green',
+  'Violet',
+  'Red',
+];
 const motionCurve = Cubic(.2, 0, 0, 1);
 const motionDuration = Duration(milliseconds: 280);
 
@@ -571,6 +583,38 @@ class QuotaRing extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    ),
+  );
+}
+
+/// Two quotas as one chart: [outer] around [inner].
+class DoubleRing extends StatelessWidget {
+  const DoubleRing({
+    super.key,
+    required this.outer,
+    required this.inner,
+    required this.outerColor,
+    required this.innerColor,
+  });
+  final int? outer, inner;
+  final Color outerColor, innerColor;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 88,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        // Strokes are centred on the edge, so 12 apart leaves a gap of 4.
+        for (final (inset, percent, color) in [
+          (4.0, outer, outerColor),
+          (16.0, inner, innerColor),
+        ])
+          Padding(
+            padding: EdgeInsets.all(inset),
+            child: Meter(percent, ring: true, color: color),
+          ),
       ],
     ),
   );
