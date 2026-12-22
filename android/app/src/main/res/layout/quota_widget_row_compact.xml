@@ -1,0 +1,41 @@
+    <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+        android:layout_width="match_parent"
+        android:layout_height="26dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+    <ImageView
+        android:id="@+id/widget_logo"
+        android:layout_width="16dp"
+        android:layout_height="16dp"
+        android:importantForAccessibility="no" />
+    <TextView
+        android:id="@+id/widget_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="#20201E"
+        android:textSize="12sp"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:layout_weight="1" />
+    <ImageView
+        android:id="@+id/widget_session_meter"
+        android:layout_width="0dp"
+        android:layout_height="8dp"
+        android:layout_weight="1"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
+    <TextView
+        android:id="@+id/widget_session"
+        android:layout_width="38dp"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="#20201E"
+        android:textSize="12sp"
+        android:gravity="end"
+        android:fontFamily="sans-serif-medium" />
+    </LinearLayout>

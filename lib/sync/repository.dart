@@ -1,8 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'model.dart';
+
+final quotaRepositoryProvider = Provider<QuotaRepository?>((ref) => null);
+final retentionProvider = Provider<int>((ref) => 180);
 
 class QuotaRepository {
   QuotaRepository(this._db);
@@ -89,93 +93,82 @@ class QuotaRepository {
         .toList();
   }
 
-  Future<(int, DateTime?)> progress(String dataset) async {
-    final values = await _db.query(
+  Future<DateTime?> lastSync(String dataset) async {
+    final rows = await _db.query(
       'sync_state',
       where: 'dataset = ?',
       whereArgs: [dataset],
       limit: 1,
     );
-    final row = values.firstOrNull;
-    return (
-      row?['cursor'] as int? ?? 0,
-      DateTime.tryParse(row?['last_success'] as String? ?? ''),
+    return DateTime.tryParse(
+      rows.firstOrNull?['last_success'] as String? ?? '',
     );
   }
 
-  Future<void> saveCompanionStatus(
+  /// Signed-in accounts by `provider/account`.
+  Future<Map<String, WebAccount>> accounts(String dataset) =>
+      _accounts(_db, dataset);
+
+  /// Runs in a transaction: the background job may update accounts too.
+  Future<void> updateAccounts(
     String dataset,
-    CompanionStatus status,
-  ) async {
-    await _db.insert('local_metadata', {
+    void Function(Map<String, WebAccount> accounts) change,
+  ) => _db.transaction((tx) async {
+    final accounts = await _accounts(tx, dataset);
+    change(accounts);
+    await tx.insert('local_metadata', {
       'name': 'status:$dataset',
       'value': jsonEncode({
-        'lastHeartbeat': status.lastHeartbeat?.toUtc().toIso8601String(),
-        'accounts': status.connections,
+        'accounts': {
+          for (final MapEntry(:key, :value) in accounts.entries)
+            key: value.connected ? 'connected' : 'authExpired',
+        },
+        'profiles': {
+          for (final MapEntry(:key, :value) in accounts.entries)
+            key: ?value.profile,
+        },
       }),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
+  });
 
-  Future<CompanionStatus?> cachedCompanionStatus(String dataset) async {
-    final rows = await _db.query(
+  static Future<Map<String, WebAccount>> _accounts(
+    DatabaseExecutor db,
+    String dataset,
+  ) async {
+    final rows = await db.query(
       'local_metadata',
       where: 'name = ?',
       whereArgs: ['status:$dataset'],
       limit: 1,
     );
     final value = rows.firstOrNull?['value'] as String?;
-    return value == null
-        ? null
-        : CompanionStatus.fromJson(jsonDecode(value) as Map<String, dynamic>);
+    if (value == null) return {};
+    final json = jsonDecode(value) as Map<String, dynamic>;
+    // Sign-ins saved before multi-account support have no profiles.
+    final profiles = json['profiles'] as Map<String, dynamic>? ?? const {};
+    return {
+      for (final entry
+          in (json['accounts'] as Map<String, dynamic>? ?? const {}).entries)
+        entry.key: WebAccount(
+          connected: entry.value == 'connected',
+          profile: profiles[entry.key] as String?,
+        ),
+    };
   }
 
-  Future<void> savePause(String dataset, DateTime until) async {
-    await _db.insert('local_metadata', {
-      'name': 'pause:$dataset',
-      'value': until.toUtc().toIso8601String(),
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  Future<DateTime?> pauseUntil(String dataset) async {
-    final rows = await _db.query(
-      'local_metadata',
-      where: 'name = ?',
-      whereArgs: ['pause:$dataset'],
-      limit: 1,
-    );
-    return DateTime.tryParse(rows.firstOrNull?['value'] as String? ?? '');
-  }
-
-  Future<void> acceptPage(
+  Future<void> saveReadings(
     String dataset,
-    SnapshotPage page,
+    List<QuotaSnapshot> snapshots,
     DateTime checkedAt,
   ) => _db.transaction((tx) async {
-    final current = await tx.query(
-      'sync_state',
-      where: 'dataset = ?',
-      whereArgs: [dataset],
-      limit: 1,
-    );
-    final previous = current.firstOrNull;
-    if ((previous?['cursor'] as int? ?? 0) > page.cursor) return;
-    for (final snapshot in page.snapshots) {
+    for (final snapshot in snapshots) {
       await _insert(tx, dataset, snapshot);
     }
     await tx.insert('sync_state', {
       'dataset': dataset,
-      'cursor': page.cursor,
-      'last_success': page.more
-          ? (previous?['last_success'])
-          : checkedAt.toUtc().toIso8601String(),
+      'cursor': 0,
+      'last_success': checkedAt.toUtc().toIso8601String(),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-    if (!page.more) {
-      await tx.insert('sync_log', {
-        'dataset': dataset,
-        'event_time': checkedAt.millisecondsSinceEpoch,
-        'status': 'success',
-      });
-    }
   });
 
   Future<void> prune(String dataset, DateTime before) async {
@@ -188,23 +181,6 @@ class QuotaRepository {
       )''',
       whereArgs: [dataset, before.millisecondsSinceEpoch],
     );
-    await _db.delete(
-      'sync_log',
-      where: 'dataset = ? AND event_time < ?',
-      whereArgs: [dataset, before.millisecondsSinceEpoch],
-    );
-  }
-
-  Future<void> logFailure(
-    String dataset,
-    IntegrationState status,
-    DateTime time,
-  ) async {
-    await _db.insert('sync_log', {
-      'dataset': dataset,
-      'event_time': time.millisecondsSinceEpoch,
-      'status': status.name,
-    });
   }
 
   Future<bool> claimNotification(String id, DateTime now) =>

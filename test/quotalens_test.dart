@@ -78,12 +78,20 @@ void main() {
       expect(restored.sample, isFalse);
       expect(
         restored
-            .latest(QuotaService.chatgpt, QuotaBucket.weekly, now)
+            .latest(
+              (service: QuotaService.chatgpt, id: null),
+              QuotaBucket.weekly,
+              now,
+            )
             ?.remaining,
         42,
       );
       expect(
-        restored.latest(QuotaService.claude, QuotaBucket.session, now),
+        restored.latest(
+          (service: QuotaService.claude, id: null),
+          QuotaBucket.session,
+          now,
+        ),
         isNull,
       );
       await tracker.update(restored.copyWith(sample: true));

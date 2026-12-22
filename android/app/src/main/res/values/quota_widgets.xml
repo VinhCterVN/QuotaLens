@@ -1,7 +1,8 @@
 <resources>
+    <string name="quota_widget_strip">QuotaLens · Strip</string>
     <string name="quota_widget_small">QuotaLens · Small</string>
     <string name="quota_widget_medium">QuotaLens · Medium</string>
     <string name="quota_widget_large">QuotaLens · Large</string>
     <string name="quota_widget_name">QuotaLens</string>
-    <string name="quota_widget_refresh">Refresh cached quotas</string>
+    <string name="quota_widget_refresh">Refresh quotas</string>
 </resources>

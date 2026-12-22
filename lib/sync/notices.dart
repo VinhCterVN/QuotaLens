@@ -41,8 +41,14 @@ Iterable<QuotaNotice> quotaNotices(
     final latest = points.last;
     if (latest.disabled) continue;
     final previous = points.length > 1 ? points[points.length - 2] : null;
-    final label =
-        '${quotaProviders[latest.providerId]?.name ?? latest.providerId} · ${latest.label}';
+    final provider = QuotaService.values
+        .where((service) => service.name == latest.providerId)
+        .firstOrNull;
+    final label = [
+      provider?.short ?? latest.providerId,
+      ?latest.accountLabel,
+      latest.label,
+    ].join(' · ');
     final key = '${latest.accountKey}/${latest.bucketId}';
     final recent = now.difference(latest.capturedAt) < const Duration(hours: 1);
     final active = latest.availabilityAt(now);

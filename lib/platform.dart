@@ -1,14 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
+
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'quota.dart';
-import 'sync/client.dart';
-import 'sync/controller.dart';
-import 'sync/model.dart';
+
 import 'sync/notices.dart';
 import 'sync/repository.dart';
 import 'sync/web.dart';
@@ -26,46 +24,39 @@ Future<bool> openAntigravity() async {
 }
 
 Future<void> syncLauncher(TrackerState state) async {
+  final now = DateTime.now();
+  Map<String, Object?>? window(QuotaAccount account, QuotaBucket bucket) {
+    final reading = state.latest(account, bucket, now);
+    return reading == null
+        ? null
+        : {
+            'remaining': reading.remaining,
+            'recordedAt': reading.recordedAt.millisecondsSinceEpoch,
+            'resetsAt': ?reading.resetsAt?.millisecondsSinceEpoch,
+          };
+  }
+
   try {
-    final now = DateTime.now();
     await launcherChannel.invokeMethod<void>('update', {
       'sample': state.sample,
       'theme': state.theme.name,
       'accent': state.accent,
-      'paired': state.connected,
-      'lastSync': state.sample
+      'connected': state.connected && !state.sample,
+      'checkedAt': ?(state.sample
           ? null
-          : state.companion.lastSync?.toUtc().toIso8601String(),
-      'readings': [
-        for (final service in state.launcherServices)
-          for (final bucket in QuotaBucket.values)
-            if (state.latest(service, bucket, now) case final reading?)
-              {
-                ...reading.toJson(),
-                'label': service.short,
-                'bucketLabel': reading.displayLabel ?? bucket.label,
-                'source': state.activeAccount(service) == null || state.sample
-                    ? 'manual'
-                    : 'companion',
-              },
+          : state.web.lastSync?.millisecondsSinceEpoch),
+      'accounts': [
+        for (final account in state.launcherAccounts)
+          {
+            'service': account.service.name,
+            'name': account.service.short,
+            'label': ?state.accountLabel(account),
+            'expired': state.signInExpired(account),
+            'session': ?window(account, QuotaBucket.session),
+            'weekly': ?window(account, QuotaBucket.weekly),
+            'trend': _trend(state, account, now),
+          },
       ],
-      'trend': state.launcherServices.isEmpty
-          ? <int>[]
-          : (state
-                    .history(now)
-                    .where(
-                      (reading) =>
-                          reading.service == state.launcherServices.first &&
-                          reading.bucket == QuotaBucket.session,
-                    )
-                    .toList()
-                  ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt)))
-                .reversed
-                .take(12)
-                .map((reading) => reading.remaining)
-                .toList()
-                .reversed
-                .toList(),
     });
   } on MissingPluginException {
     // Launcher widgets are Android-only.
@@ -74,13 +65,25 @@ Future<void> syncLauncher(TrackerState state) async {
   }
 }
 
+List<int> _trend(TrackerState state, QuotaAccount account, DateTime now) {
+  final points =
+      state
+          .accountHistory(account, now)
+          .where((reading) => reading.bucket == QuotaBucket.session)
+          .toList()
+        ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
+  return [
+    for (final point in points.skip(
+      points.length > 24 ? points.length - 24 : 0,
+    ))
+      point.remaining,
+  ];
+}
+
 Future<void> configureBackgroundSync(TrackerState state) async {
   try {
     await launcherChannel.invokeMethod<void>('schedule', {
-      'enabled':
-          (state.companion.address != null &&
-              state.companion.status != IntegrationState.expired) ||
-          state.webAccounts.containsValue('connected'),
+      'enabled': state.web.accounts.values.any((account) => account.connected),
       'minutes': state.backgroundMinutes,
     });
   } on MissingPluginException {
@@ -113,49 +116,24 @@ Future<void> publishQuotaNotifications(
       return;
     }
     final now = DateTime.now();
-    final companion = state.companion;
-    final heartbeat = companion.lastHeartbeat;
-    final hour =
-        now.toUtc().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
+
+    final day =
+        now.toUtc().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
     final notices = [
-      ...quotaNotices(companion.readings, state.rules, now),
-      if (heartbeat != null &&
-          now.difference(heartbeat) > const Duration(minutes: 5))
-        QuotaNotice(
-          'collector/${heartbeat.toUtc()}',
-          'QuotaLens collector is offline',
-          'Check that your desktop collector is running.',
-        ),
-      if (companion.status == IntegrationState.expired)
-        const QuotaNotice(
-          'auth',
-          'QuotaLens pairing expired',
-          'Pair your phone again in Settings.',
-        ),
-      if (companion.status == IntegrationState.failed)
-        QuotaNotice(
-          'sync/$hour',
-          'Quota synchronization failed',
-          'Open QuotaLens for connection details.',
-        ),
-      for (final account in companion.accounts.entries.where(
-        (entry) => entry.value == 'authExpired',
-      ))
-        state.webAccounts.containsKey(account.key)
-            ? QuotaNotice(
-                'web-auth/${account.key}/${hour ~/ 24}',
-                'Sign-in expired',
-                'Open QuotaLens to sign in again.',
-              )
-            : QuotaNotice(
-                'provider-auth/${account.key}/$hour',
-                'Provider sign-in required',
-                'Sign in again on the collector.',
-              ),
+      ...quotaNotices(state.web.readings, state.rules, now),
+      for (final service in state.services)
+        for (final account in state.accountsFor(service))
+          if (state.signInExpired(account))
+            QuotaNotice(
+              'web-auth/${account.key}/$day',
+              '${service.short} sign-in expired',
+              'Open QuotaLens to sign in to ${state.accountLabel(account)} again.',
+            ),
     ];
-    final scope = '${companion.address ?? 'phone'}:${companion.dataset ?? ''}';
+
     for (final notice in notices.take(15)) {
-      final id = '$scope/${notice.id}';
+      // Prefix kept from earlier versions so sent alerts are not repeated.
+      final id = 'phone:/${notice.id}';
       if (await repository.claimNotification(id, now)) {
         await launcherChannel.invokeMethod<void>('notify', {
           'id': id,
@@ -169,56 +147,9 @@ Future<void> publishQuotaNotifications(
   }
 }
 
-Future<CompanionView> _syncCompanion(
-  http.Client transport,
-  QuotaRepository repository,
-  int retentionDays,
-) async {
-  const vault = CompanionVault();
-  final session = await vault.load();
-  if (session == null) return const CompanionView();
-  final client = CompanionClient(transport);
-  final dataset = datasetFor(session);
-  var connection = IntegrationState.connected;
-  CompanionStatus? status;
-  try {
-    await synchronizeSnapshots(
-      client,
-      repository,
-      session,
-      retentionDays: retentionDays,
-    );
-    status = await client.status(session);
-    await repository.saveCompanionStatus(dataset, status);
-  } on SyncFailure catch (failure) {
-    connection = failure.state;
-    if (failure.state == IntegrationState.rateLimited) {
-      await repository.savePause(
-        dataset,
-        DateTime.now().add(failure.retryAfter ?? const Duration(minutes: 15)),
-      );
-    }
-    status = await repository.cachedCompanionStatus(dataset);
-  }
-  final current = await vault.load();
-  if (current == null || current.token != session.token) {
-    return const CompanionView();
-  }
-  final (_, lastSync) = await repository.progress(dataset);
-  return CompanionView(
-    address: session.base,
-    dataset: session.dataset,
-    status: connection,
-    lastSync: lastSync,
-    lastHeartbeat: status?.lastHeartbeat,
-    accounts: status?.connections ?? const {},
-    readings: await repository.history(dataset),
-  );
-}
-
 Future<void> runQuotaBackgroundJob() async {
   const jobChannel = MethodChannel('dev.quotalens/job');
-  final transport = http.Client();
+
   var retry = false;
   try {
     final preferences = await SharedPreferences.getInstance();
@@ -231,18 +162,12 @@ Future<void> runQuotaBackgroundJob() async {
       readUsageHeadless,
       retentionDays: saved.retentionDays,
     );
-    final companion = await _syncCompanion(
-      transport,
-      repository,
-      saved.retentionDays,
-    );
-    final web = await loadWebUsage(repository);
+
     final state = saved.copyWith(
       readings: (await repository.history(QuotaRepository.manualDataset))
           .map(manualReading)
           .toList(),
-      companion: companion.merge(web.accounts, web.readings, web.lastSync),
-      webAccounts: web.accounts,
+      web: await loadWebUsage(repository),
     );
     if (!state.connected) return;
     await syncLauncher(state);
@@ -250,7 +175,6 @@ Future<void> runQuotaBackgroundJob() async {
   } on Exception {
     retry = true;
   } finally {
-    transport.close();
     await jobChannel.invokeMethod<void>('complete', retry);
   }
 }
@@ -274,7 +198,7 @@ Future<void> exportReadings(TrackerState state, bool csv) async {
       : [
           for (final (index, value) in state.readings.indexed)
             manualSnapshot(value, 'manual-$index'),
-          ...state.companion.readings,
+          ...state.web.readings,
         ];
   const columns = [
     'providerId',

@@ -3,12 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'accounts.dart';
 import 'design.dart';
 import 'platform.dart';
 import 'quota.dart';
 import 'trend.dart';
 import 'sync/model.dart';
-import 'sync/pages.dart';
+
 import 'sync/web.dart';
 
 DateTime watchClock(WidgetRef ref) =>
@@ -42,12 +43,9 @@ Future<void> enterReading(
   QuotaService service,
 ) async {
   final tracker = ref.read(trackerProvider.notifier);
-  final reading = await showModalBottomSheet<QuotaReading>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (_) => _ReadingForm(service),
+  final reading = await showQuotaSheet<QuotaReading>(
+    context,
+    (_) => _ReadingForm(service),
   );
   if (reading == null) return;
   try {
@@ -209,21 +207,19 @@ class _ReadingFormState extends State<_ReadingForm> {
 class ProviderMark extends StatelessWidget {
   const ProviderMark(this.service, this.hero, {super.key});
   final QuotaService service;
+
+  /// Unique per screen: a provider can appear once per account.
   final String hero;
 
   @override
   Widget build(BuildContext context) => Hero(
-    tag: '$hero/${service.name}',
+    tag: hero,
     child: Material(
       borderRadius: BorderRadius.circular(15),
-      color: switch (service) {
-        QuotaService.claude => context.colors.secondaryContainer,
-        QuotaService.chatgpt => context.colors.surfaceContainer,
-        QuotaService.antigravity => context.tone(Tone.healthy).$2,
-      },
+      color: context.colors.surfaceContainer,
       child: SizedBox.square(
         dimension: 40,
-        child: Center(child: DesignIcon(service.name, service.icon)),
+        child: Center(child: ProviderLogo(service)),
       ),
     ),
   );
@@ -238,14 +234,15 @@ class OverviewPage extends ConsumerStatefulWidget {
 class _OverviewPageState extends ConsumerState<OverviewPage> {
   bool low = false;
   bool sort = false;
-  final expanded = <QuotaService>{QuotaService.claude};
+  final expanded = <String, bool>{};
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(trackerViewProvider);
     final now = watchClock(ref);
-    final tracked = state.services
-        .map((service) => state.latest(service, QuotaBucket.session, now))
+    final accounts = state.accounts;
+    final tracked = accounts
+        .map((account) => state.latest(account, QuotaBucket.session, now))
         .whereType<QuotaReading>()
         .toList();
     final current = tracked
@@ -254,27 +251,27 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
     current.sort((a, b) => a.remaining.compareTo(b.remaining));
     final lowest = current.firstOrNull;
     final resets = [
-      for (final service in state.services)
+      for (final account in accounts)
         for (final bucket in QuotaBucket.values)
-          if (state.latest(service, bucket, now) case final reading?)
+          if (state.latest(account, bucket, now) case final reading?)
             if (reading.resetsAt?.isAfter(now) == true) reading,
     ]..sort((a, b) => a.resetsAt!.compareTo(b.resetsAt!));
     final next = resets.firstOrNull;
-    final services = state.services.where((service) {
+    final shown = accounts.where((account) {
       final percent = currentPercent(
-        state.latest(service, QuotaBucket.session, now),
+        state.latest(account, QuotaBucket.session, now),
         now,
       );
       return !low || (percent != null && percent < 20);
     }).toList();
     if (sort) {
-      int rank(QuotaService service) =>
+      int rank(QuotaAccount account) =>
           currentPercent(
-            state.latest(service, QuotaBucket.session, now),
+            state.latest(account, QuotaBucket.session, now),
             now,
           ) ??
           101;
-      services.sort((a, b) => rank(a).compareTo(rank(b)));
+      shown.sort((a, b) => rank(a).compareTo(rank(b)));
     }
     final newest = tracked.fold<DateTime?>(
       null,
@@ -286,8 +283,8 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
       children: [
         QuotaHeader(
           'QuotaLens',
-          state.companion.lastSync != null && !state.sample
-              ? 'Checked ${age(state.companion.lastSync!, now).toLowerCase()}'
+          state.web.lastSync != null && state.connected && !state.sample
+              ? 'Checked ${age(state.web.lastSync!, now).toLowerCase()}'
               : newest == null
               ? '${state.services.length} providers · Local tracking'
               : '${age(newest, now)} · ${state.services.length} providers',
@@ -329,7 +326,7 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                         onTap: lowest == null
                             ? null
                             : () => context.push(
-                                '/overview/provider/${lowest.service.name}',
+                                accountPath('overview', lowest.account),
                               ),
                       ),
                     ),
@@ -349,7 +346,7 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                         onTap: next == null
                             ? null
                             : () => context.push(
-                                '/overview/provider/${next.service.name}',
+                                accountPath('overview', next.account),
                               ),
                       ),
                     ),
@@ -358,7 +355,7 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
               ),
               Filters(
                 options: [
-                  'All (${state.services.length})',
+                  'All (${accounts.length})',
                   'Low Quota',
                   sort ? 'Default order' : 'Lowest first',
                 ],
@@ -371,7 +368,7 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                   }
                 }),
               ),
-              if (services.isEmpty)
+              if (shown.isEmpty)
                 Panel(
                   child: Text(
                     low
@@ -379,15 +376,14 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                         : 'Enable a provider to start tracking.',
                   ),
                 ),
-              for (final service in services)
+              for (final (index, account) in shown.indexed)
                 _ProviderCard(
-                  service: service,
+                  account: account,
                   state: state,
                   now: now,
-                  expanded: expanded.contains(service),
-                  onExpand: () => setState(() {
-                    if (!expanded.remove(service)) expanded.add(service);
-                  }),
+                  expanded: expanded[account.key] ?? index == 0,
+                  onExpand: (open) =>
+                      setState(() => expanded[account.key] = open),
                 ),
             ],
           ),
@@ -488,27 +484,27 @@ IconData statusIcon(Tone tone) => switch (tone) {
 
 class _ProviderCard extends StatelessWidget {
   const _ProviderCard({
-    required this.service,
+    required this.account,
     required this.state,
     required this.now,
     required this.expanded,
     required this.onExpand,
   });
-  final QuotaService service;
+  final QuotaAccount account;
   final TrackerState state;
   final DateTime now;
   final bool expanded;
-  final VoidCallback onExpand;
+  final ValueChanged<bool> onExpand;
 
   @override
   Widget build(BuildContext context) {
-    final session = state.latest(service, QuotaBucket.session, now);
-    final weekly = state.latest(service, QuotaBucket.weekly, now);
-    final live = !state.sample && state.activeAccount(service) != null;
-    final source = state.webStatus(service) == null ? 'Companion' : 'Signed in';
+    final service = account.service;
+    final session = state.latest(account, QuotaBucket.session, now);
+    final weekly = state.latest(account, QuotaBucket.weekly, now);
+    final live = account.id != null;
     final amountOnly = live && session == null
         ? state
-              .newestBuckets(service)
+              .newestBuckets(account)
               .values
               .where(
                 (item) =>
@@ -532,52 +528,59 @@ class _ProviderCard extends StatelessWidget {
         padding,
         expanded ? padding : 4,
       ),
-      onTap: () => context.push('/overview/provider/${service.name}'),
+      onTap: () => context.push(accountPath('overview', account)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ProviderMark(service, 'overview'),
+              ProviderMark(service, 'overview/${account.key}'),
               const SizedBox(width: 12),
               Expanded(
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 4,
-                  runSpacing: 6,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          service.label,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        Text(
-                          state.sample
-                              ? 'Subscription sample'
-                              : live
-                              ? session == null
-                                    ? source
-                                    : '$source · ${age(session.recordedAt, now)}'
-                              : session == null
-                              ? 'Manual tracking'
-                              : 'Manual · ${age(session.recordedAt, now)}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            service.label,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Badge(
+                            session?.expiredAt(now) == true
+                                ? (live ? 'Reset pending' : 'Stale')
+                                : stale
+                                ? 'Stale'
+                                : amountOnly != null
+                                ? 'Amount quota'
+                                : statusLabel(tone),
+                            tone: tone,
+                            icon: statusIcon(tone),
+                          ),
+                        ],
+                      ),
                     ),
-                    Badge(
-                      session?.expiredAt(now) == true
-                          ? (live ? 'Reset pending' : 'Stale')
-                          : stale
-                          ? 'Stale'
-                          : amountOnly != null
-                          ? 'Amount quota'
-                          : statusLabel(tone),
-                      tone: tone,
-                      icon: statusIcon(tone),
+                    Text(
+                      state.sample
+                          ? 'Subscription sample'
+                          : state.signInExpired(account)
+                          ? 'Sign-in expired · ${state.accountLabel(account)}'
+                          : [
+                              state.accountLabel(account) ??
+                                  (session == null
+                                      ? 'Manual tracking'
+                                      : 'Manual'),
+                              if (session != null) age(session.recordedAt, now),
+                            ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                 ),
@@ -628,7 +631,7 @@ class _ProviderCard extends StatelessWidget {
                 ),
               ),
               TextButton.icon(
-                onPressed: onExpand,
+                onPressed: () => onExpand(!expanded),
                 style: flushButton,
                 iconAlignment: IconAlignment.end,
                 icon: Icon(
@@ -647,7 +650,10 @@ class _ProviderCard extends StatelessWidget {
             child: expanded
                 ? Container(
                     padding: const EdgeInsets.all(10),
-                    color: context.colors.surfaceContainerLow,
+                    decoration: BoxDecoration(
+                      color: context.colors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                     child: Column(
                       children: [
                         _WindowRow(
@@ -747,14 +753,18 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
       return label.toLowerCase().contains(query.trim().toLowerCase());
     }
 
+    QuotaReading? newest(QuotaService service) => state
+        .accountsFor(service)
+        .map(
+          (account) =>
+              state.latest(account, QuotaBucket.session, now) ??
+              state.latest(account, QuotaBucket.weekly, now),
+        )
+        .where((reading) => currentPercent(reading, now) != null)
+        .firstOrNull;
+    bool available(QuotaService service) => newest(service) != null;
     final visible = state.services.where(matches).where((service) {
-      final reading =
-          state.latest(service, QuotaBucket.session, now) ??
-          state.latest(service, QuotaBucket.weekly, now);
-      return filter == 0 ||
-          (filter == 1
-              ? currentPercent(reading, now) != null
-              : currentPercent(reading, now) == null);
+      return filter == 0 || (filter == 1) == available(service);
     }).toList();
     final disabled = QuotaService.values.where(
       (service) => !state.services.contains(service) && matches(service),
@@ -824,10 +834,10 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                   },
                   itemBuilder: (context, index) {
                     final service = visible[index];
-                    final reading =
-                        state.latest(service, QuotaBucket.session, now) ??
-                        state.latest(service, QuotaBucket.weekly, now);
-                    final available = currentPercent(reading, now) != null;
+                    final reading = newest(service);
+                    final accounts = state.accountsFor(service);
+                    final signedIn = accounts.first.id != null;
+                    final canSignIn = webHosts.containsKey(service);
                     return Padding(
                       key: ValueKey(service),
                       padding: const EdgeInsets.only(bottom: 12),
@@ -850,7 +860,10 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                                       ),
                                     ),
                                   ),
-                                ProviderMark(service, 'providers'),
+                                ProviderMark(
+                                  service,
+                                  'providers/${service.name}',
+                                ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Column(
@@ -864,9 +877,13 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                                             .titleMedium,
                                       ),
                                       Text(
-                                        available
-                                            ? 'Recorded ${age(reading!.recordedAt, now).toLowerCase()}'
-                                            : 'Quota reading unavailable',
+                                        signedIn
+                                            ? '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'} signed in'
+                                            : reading != null
+                                            ? 'Recorded ${age(reading.recordedAt, now).toLowerCase()}'
+                                            : canSignIn
+                                            ? 'Not signed in'
+                                            : 'Manual tracking',
                                         style: Theme.of(context)
                                             .textTheme
                                             .bodySmall,
@@ -892,16 +909,17 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                                       );
                                     }
                                   },
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(
                                       value: 'usage',
                                       child: Text('Open usage'),
                                     ),
-                                    PopupMenuItem(
-                                      value: 'record',
-                                      child: Text('Record reading'),
-                                    ),
-                                    PopupMenuItem(
+                                    if (!signedIn)
+                                      const PopupMenuItem(
+                                        value: 'record',
+                                        child: Text('Record reading'),
+                                      ),
+                                    const PopupMenuItem(
                                       value: 'hide',
                                       child: Text('Stop tracking'),
                                     ),
@@ -911,6 +929,18 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                             ),
                             const SizedBox(height: 8),
                             const Divider(),
+                            if (signedIn)
+                              for (final account in accounts) ...[
+                                AccountRow(
+                                  state: state,
+                                  account: account,
+                                  now: now,
+                                  onTap: () => context.push(
+                                    accountPath('providers', account),
+                                  ),
+                                ),
+                                const Divider(),
+                              ],
                             const SizedBox(height: 8),
                             SizedBox(
                               width: double.infinity,
@@ -924,17 +954,22 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                                         openUsage(context, service),
                                     child: const Text('Open usage'),
                                   ),
-                                  FilledButton.tonal(
-                                    onPressed: () =>
-                                        enterReading(context, ref, service),
-                                    child: const Text('Record'),
-                                  ),
-                                  if (webHosts.containsKey(service) &&
-                                      state.webStatus(service) != 'connected')
+                                  if (!signedIn)
+                                    FilledButton.tonal(
+                                      onPressed: () =>
+                                          enterReading(context, ref, service),
+                                      child: const Text('Record'),
+                                    ),
+                                  if (canSignIn && signedIn)
+                                    FilledButton.tonal(
+                                      onPressed: () =>
+                                          context.push(signInPath(service)),
+                                      child: const Text('Add account'),
+                                    ),
+                                  if (canSignIn && !signedIn)
                                     FilledButton(
-                                      onPressed: () => context.push(
-                                        '/sign-in/${service.name}',
-                                      ),
+                                      onPressed: () =>
+                                          context.push(signInPath(service)),
                                       child: const Text('Sign in'),
                                     ),
                                 ],
@@ -975,34 +1010,43 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
   }
 }
 
-class ProviderDetailPage extends ConsumerWidget {
-  const ProviderDetailPage(this.service, {super.key});
+class ProviderDetailPage extends ConsumerStatefulWidget {
+  const ProviderDetailPage(this.service, {super.key, this.account});
   final QuotaService service;
+  final String? account;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProviderDetailPage> createState() => _ProviderDetailPageState();
+}
+
+class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
+  late String? selected = widget.account;
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(trackerViewProvider);
     final now = watchClock(ref);
-    final session = state.latest(service, QuotaBucket.session, now);
-    final weekly = state.latest(service, QuotaBucket.weekly, now);
+    final service = widget.service;
+    final accounts = state.accountsFor(service);
+    final account =
+        accounts.where((item) => item.id == selected).firstOrNull ??
+        accounts.first;
+    final session = state.latest(account, QuotaBucket.session, now);
+    final weekly = state.latest(account, QuotaBucket.weekly, now);
     final percent = currentPercent(session, now);
     final tone = quotaTone(percent);
     final hero = GoRouterState.of(context).uri.path.startsWith('/providers')
         ? 'providers'
         : 'overview';
     final reset = session?.resetsAt;
-    final snapshots = state.newestBuckets(service).values;
+    final snapshots = state.newestBuckets(account).values;
     return Column(
       children: [
         QuotaHeader(
           service.label,
           state.sample
               ? 'Subscription sample'
-              : state.activeAccount(service) == null
-              ? 'Manual quota tracking'
-              : state.webStatus(service) == null
-              ? 'Companion quota tracking'
-              : 'Signed in on this phone',
+              : state.accountLabel(account) ?? 'Manual quota tracking',
           leading: RoundAction(Icons.arrow_back, 'Back', () {
             if (context.canPop()) {
               context.pop();
@@ -1022,12 +1066,26 @@ class ProviderDetailPage extends ConsumerWidget {
         Expanded(
           child: PageList(
             children: [
+              if (accounts.length > 1)
+                Filters(
+                  options: [
+                    for (final item in accounts) state.accountLabel(item)!,
+                  ],
+                  selected: accounts.indexOf(account),
+                  onSelected: (index) =>
+                      setState(() => selected = accounts[index].id),
+                ),
               Panel(
                 child: Column(
                   children: [
                     Row(
                       children: [
-                        ProviderMark(service, hero),
+                        ProviderMark(
+                          service,
+                          hero == 'providers'
+                              ? 'providers/${service.name}'
+                              : 'overview/${service.name}/${widget.account ?? 'manual'}',
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Align(
@@ -1109,49 +1167,47 @@ class ProviderDetailPage extends ConsumerWidget {
                 title: 'Session depletion',
                 subtitle: '% remaining · Recorded history',
                 readings: state
-                    .history(now)
-                    .where(
-                      (reading) =>
-                          reading.service == service &&
-                          reading.bucket == QuotaBucket.session,
-                    )
+                    .accountHistory(account, now)
+                    .where((reading) => reading.bucket == QuotaBucket.session)
                     .toList(),
                 showForecast: true,
               ),
-              if (!state.sample) ProviderAccountPanel(service),
-              Panel(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Update quota',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      service == QuotaService.antigravity
-                          ? 'Open Antigravity and go to Plan and Usage.'
-                          : 'Open ${service.short} and go to Settings → Usage.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton(
-                          onPressed: () => openUsage(context, service),
-                          child: const Text('Open usage'),
-                        ),
-                        FilledButton(
-                          onPressed: () => enterReading(context, ref, service),
-                          child: const Text('Record reading'),
-                        ),
-                      ],
-                    ),
-                  ],
+              if (!state.sample) AccountPanel(account),
+              if (account.id == null)
+                Panel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Update quota',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        service == QuotaService.antigravity
+                            ? 'Open Antigravity and go to Plan and Usage.'
+                            : 'Open ${service.short} and go to Settings → Usage.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => openUsage(context, service),
+                            child: const Text('Open usage'),
+                          ),
+                          FilledButton(
+                            onPressed: () =>
+                                enterReading(context, ref, service),
+                            child: const Text('Record reading'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),

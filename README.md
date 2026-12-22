@@ -4,22 +4,25 @@ An Android app that shows how much of your Claude, ChatGPT and Antigravity subsc
 
 ## Features
 
-- Session and weekly limits for each provider, with reset countdowns
+- Session and weekly limits for each account, with reset countdowns
+- Several Claude or ChatGPT accounts side by side
 - History, analytics and a depletion estimate
-- Small, medium and large home-screen widgets
+- Strip, small, medium and large home-screen widgets that adapt when resized, with a live reset countdown
 - Low-quota, reset and stale-reading alerts
 - CSV and JSON export
 - Light and dark themes with three accent colors
 
 ## How quotas are read
 
-| Provider | On the phone | With the optional companion |
-| --- | --- | --- |
-| Claude | Sign in on claude.ai inside the app | Claude Code Status Line |
-| ChatGPT and Codex | Sign in on chatgpt.com inside the app | Codex App Server |
-| Antigravity | Enter readings by hand | Antigravity CLI Status Line |
+| Provider | How |
+| --- | --- |
+| Claude | Sign in on claude.ai inside the app |
+| ChatGPT and Codex | Sign in on chatgpt.com inside the app |
+| Antigravity | Enter readings by hand |
 
-To connect a provider, open **Providers**, tap **Sign in**, and sign in on the provider's own website. Use your email, because Google blocks its sign-in button inside other apps. To set up the desktop companion, see [companion/README.md](companion/README.md).
+To connect a provider, open **Providers**, tap **Sign in** (or **Add account** for another one), and sign in on the provider's own website. Use your email, because Google blocks its sign-in button inside other apps.  Each account gets its own browser session. A second account needs a recent Android System WebView.
+
+Antigravity is manual because Google offers no way for other apps to read its quota, and [its terms](https://antigravity.google/terms) treat using Antigravity sign-in tokens in other tools as grounds for suspension.
 
 ### Privacy and risk
 
@@ -27,7 +30,7 @@ To connect a provider, open **Providers**, tap **Sign in**, and sign in on the p
 - Phone sign-in uses undocumented endpoints that can change at any time.
 - Anthropic's and OpenAI's consumer terms restrict automated access. A provider could limit or suspend an account used this way.
 
-QuotaLens is not affiliated with Anthropic, OpenAI or Google.
+QuotaLens is not affiliated with Anthropic, OpenAI or Google. Provider logos are trademarks of their owners; the image files come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT).
 
 ## Build and test
 
@@ -39,7 +42,7 @@ flutter run
 flutter analyze
 flutter test
 flutter build apk --release
-python -m unittest discover -s companion -v
+
 ```
 
 ## Project layout
@@ -47,8 +50,8 @@ python -m unittest discover -s companion -v
 | Path | Contents |
 | --- | --- |
 | `lib/` | App screens, state and theme |
-| `lib/sync/` | Sign-in, usage parsing, storage and companion sync |
+| `lib/sync/` | Sign-in, usage parsing, and storage |
 | `android/` | Home-screen widgets, background refresh and notifications |
-| `companion/` | Optional desktop collector and server |
+
 | `test/` | Unit and layout tests |
 | `quotalens_design_system.md` | Design tokens and component rules |

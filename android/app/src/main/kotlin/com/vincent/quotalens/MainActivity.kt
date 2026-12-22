@@ -48,7 +48,10 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.quotalens/launcher")
+                // Left over from the removed desktop companion pairing.
+        deleteSharedPreferences("FlutterSecureStorage")
         channel?.setMethodCallHandler { call, result ->
+                if (WebProfiles.handle(call, result, flutterEngine)) return@setMethodCallHandler
                 when (call.method) {
                     "update" -> {
                         val data = call.arguments as? Map<*, *>
@@ -61,6 +64,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "pin" -> {
                         val widget = when (call.arguments as? String) {
+                                                        "strip" -> StripQuotaWidget::class.java
                             "small" -> SmallQuotaWidget::class.java
                             "medium" -> MediumQuotaWidget::class.java
                             "large" -> LargeQuotaWidget::class.java

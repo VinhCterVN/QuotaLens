@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
+import '../platform.dart';
 import '../quota.dart';
-import 'controller.dart';
 import 'model.dart';
 import 'repository.dart';
 
@@ -25,8 +27,10 @@ const _scripts = {
     const orgs = await get('/api/organizations');
     const org = orgs.find(o => (o.capabilities || []).includes('chat')) || orgs[0];
     if (!org) throw new Error('auth');
+    let me = {};
+    try { me = await get('/api/account'); } catch (_) {}
     return {
-      account: org.uuid, label: org.name, plan: org.rate_limit_tier,
+      account: org.uuid, label: me.email_address || org.name, plan: org.rate_limit_tier,
       usage: await get('/api/organizations/' + org.uuid + '/usage'),
     };
   ''',
@@ -85,10 +89,39 @@ Future<String> readUsagePage(
   throw const WebUsageFailure('The site did not respond in time.');
 }
 
-Future<String> readUsageHeadless(QuotaService service) async {
-  final loaded = Completer<void>();
+/// Opens a WebView on one account's own cookies and storage.
+Future<WebViewController> openWebProfile(String? profile) async {
   final controller = WebViewController();
+  if (profile != null) {
+    final view =
+        (controller.platform as AndroidWebViewController).webViewIdentifier;
+    // Reading another account's session would record the wrong quota.
+    if (await launcherChannel.invokeMethod<bool>('useProfile', {
+          'view': view,
+          'profile': profile,
+        }) !=
+        true) {
+      throw const WebUsageFailure('This account could not be opened.');
+    }
+  }
   await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+  return controller;
+}
+
+/// Null when the device's WebView supports only one shared session.
+Future<String?> newWebProfile() async {
+  try {
+    return await launcherChannel.invokeMethod<bool>('profilesSupported') == true
+        ? 'account-${DateTime.now().microsecondsSinceEpoch}'
+        : null;
+  } on MissingPluginException {
+    return null;
+  }
+}
+
+Future<String> readUsageHeadless(QuotaService service, String? profile) async {
+  final loaded = Completer<void>();
+  final controller = await openWebProfile(profile);
   await controller.setNavigationDelegate(
     NavigationDelegate(
       onPageFinished: (_) {
@@ -117,9 +150,9 @@ Future<String> readUsageHeadless(QuotaService service) async {
   }
 }
 
-final webReaderProvider = Provider<Future<String> Function(QuotaService)>(
-  (ref) => readUsageHeadless,
-);
+typedef UsageReader = Future<String> Function(QuotaService, String? profile);
+
+final webReaderProvider = Provider<UsageReader>((ref) => readUsageHeadless);
 
 List<QuotaSnapshot> parseWebUsage(
   QuotaService service,
@@ -155,7 +188,8 @@ List<QuotaSnapshot> parseWebUsage(
   }
 
   final captured = now.toUtc();
-  final account = text(root['account'])?.replaceAll('/', '-') ?? 'phone';
+  final account = (text(root['account']) ?? text(root['label']) ?? 'phone')
+      .replaceAll('/', '-');
   final rows = <QuotaSnapshot>[];
   void add(
     String bucket,
@@ -334,29 +368,60 @@ class WebUsageView {
     this.messages = const {},
   });
 
-  /// `provider/account` to `connected` or `authExpired`, as for the companion.
-  final Map<String, String> accounts;
+  /// Signed-in accounts by `provider/account`.
+  final Map<String, WebAccount> accounts;
   final List<QuotaSnapshot> readings;
   final DateTime? lastSync;
-  final Map<QuotaService, String> messages;
+
+  /// Last read problem by `provider/account`.
+  final Map<String, String> messages;
+
+  Iterable<QuotaSnapshot> latest([String? accountKey]) {
+    final bySeries = <(String, String, String), QuotaSnapshot>{};
+    for (final reading in readings) {
+      if (accountKey != null && reading.accountKey != accountKey) continue;
+      if (bySeries[reading.series]?.capturedAt.isAfter(reading.capturedAt) ==
+          true) {
+        continue;
+      }
+      bySeries[reading.series] = reading;
+    }
+    return bySeries.values;
+  }
 }
 
 Future<WebUsageView> loadWebUsage(
   QuotaRepository repository, [
-  Map<QuotaService, String> messages = const {},
+  Map<String, String> messages = const {},
 ]) async {
-  final accounts =
-      (await repository.cachedCompanionStatus(webDataset))?.connections ??
-      const <String, String>{};
+  final accounts = await repository.accounts(webDataset);
   return WebUsageView(
     accounts: accounts,
     // History of a signed-out account stays stored but is not shown.
     readings: (await repository.history(webDataset))
         .where((item) => accounts.containsKey(item.accountKey))
         .toList(),
-    lastSync: (await repository.progress(webDataset)).$2,
+    lastSync: await repository.lastSync(webDataset),
     messages: messages,
   );
+}
+
+/// Records which account [profile] is signed in to. A session holds one
+/// account per service, and an account keeps only its newest session.
+void linkAccount(
+  Map<String, WebAccount> accounts,
+  QuotaService service,
+  String key,
+  String? profile,
+) {
+  accounts
+    ..removeWhere(
+      (other, value) =>
+          other != key &&
+          other.startsWith('${service.name}/') &&
+          value.profile == profile,
+    )
+    ..[key] = WebAccount(profile: profile);
 }
 
 Future<void> saveWebUsage(
@@ -364,18 +429,14 @@ Future<void> saveWebUsage(
   QuotaService service,
   List<QuotaSnapshot> snapshots,
   int retentionDays,
+  String? profile,
 ) async {
   final now = DateTime.now();
-  await repository.acceptPage(
+  await repository.saveReadings(webDataset, snapshots, now);
+  await repository.updateAccounts(
     webDataset,
-    SnapshotPage(snapshots, 0, false),
-    now,
-  );
-  await _setAccount(
-    repository,
-    service,
-    snapshots.first.accountKey,
-    'connected',
+    (accounts) =>
+        linkAccount(accounts, service, snapshots.first.accountKey, profile),
   );
   await repository.prune(
     webDataset,
@@ -383,60 +444,55 @@ Future<void> saveWebUsage(
   );
 }
 
-Future<void> _setAccount(
+/// Reads every signed-in account. Expired sign-ins are retried only by [force].
+Future<Map<String, String>> refreshWebUsage(
   QuotaRepository repository,
-  QuotaService service,
-  String key,
-  String status,
-) async {
-  final saved = await repository.cachedCompanionStatus(webDataset);
-  await repository.saveCompanionStatus(
-    webDataset,
-    CompanionStatus(null, {
-      for (final entry in (saved?.connections ?? const {}).entries)
-        if (!entry.key.startsWith('${service.name}/')) entry.key: entry.value,
-      key: status,
-    }),
-  );
-}
-
-/// Reads every signed-in service. Expired sign-ins are retried only by [force].
-Future<Map<QuotaService, String>> refreshWebUsage(
-  QuotaRepository repository,
-  Future<String> Function(QuotaService) read, {
+  UsageReader read, {
   required int retentionDays,
   bool force = false,
 }) async {
-  final messages = <QuotaService, String>{};
-  final saved = await repository.cachedCompanionStatus(webDataset);
-  for (final MapEntry(:key, :value)
-      in (saved?.connections ?? const {}).entries) {
+  final messages = <String, String>{};
+  final saved = await repository.accounts(webDataset);
+  for (final MapEntry(:key, value: account) in saved.entries) {
     final service = webHosts.keys
         .where((item) => key.startsWith('${item.name}/'))
         .firstOrNull;
-    if (service == null || (value == 'authExpired' && !force)) continue;
-    // A sign-out during a slow read must not bring the account back.
-    Future<bool> current() async =>
-        (await repository.cachedCompanionStatus(webDataset))?.connections
-            .containsKey(key) ==
-        true;
+    if (service == null || (!account.connected && !force)) continue;
+    // A sign-out or new sign-in during a slow read must win.
+    Future<bool> current() async {
+      final now = (await repository.accounts(webDataset))[key];
+      return now != null && now.profile == account.profile;
+    }
+
     try {
       final snapshots = parseWebUsage(
         service,
-        await read(service),
+        await read(service, account.profile),
         DateTime.now(),
       );
       if (await current()) {
-        await saveWebUsage(repository, service, snapshots, retentionDays);
+        await saveWebUsage(
+          repository,
+          service,
+          snapshots,
+          retentionDays,
+          account.profile,
+        );
       }
     } on WebUsageFailure catch (failure) {
-      messages[service] = failure.message;
+      messages[key] = failure.message;
       if (failure.signedOut && await current()) {
-        await _setAccount(repository, service, key, 'authExpired');
+        await repository.updateAccounts(
+          webDataset,
+          (accounts) => accounts[key] = WebAccount(
+            connected: false,
+            profile: account.profile,
+          ),
+        );
       }
     } on Exception catch (error) {
       debugPrint('Usage read failed: ${error.runtimeType}');
-      messages[service] = 'Could not read the usage page.';
+      messages[key] = 'Could not read the usage page.';
     }
   }
   return messages;
@@ -457,6 +513,14 @@ class WebUsageController extends Notifier<WebUsageView> {
     final repository = ref.read(quotaRepositoryProvider);
     if (repository == null) return;
     state = await loadWebUsage(repository);
+    try {
+      // Android cannot delete a session that was open since the last launch.
+      await launcherChannel.invokeMethod<void>('pruneProfiles', [
+        for (final account in state.accounts.values) ?account.profile,
+      ]);
+    } on Exception {
+      // Unused sessions are already empty; retried at the next launch.
+    }
     await refresh();
   }
 
@@ -481,19 +545,28 @@ class WebUsageController extends Notifier<WebUsageView> {
     if (ref.mounted) state = await loadWebUsage(repository, messages);
   }
 
-  /// Stores the first reading after sign-in and makes the account active.
-  Future<void> connect(QuotaService service, String raw) async {
+  /// Stores the first reading after sign-in and starts tracking the account.
+  Future<void> connect(
+    QuotaService service,
+    String raw,
+    String? profile,
+  ) async {
     final repository = ref.read(quotaRepositoryProvider);
     if (repository == null) {
       throw const WebUsageFailure('Quota storage is unavailable.');
     }
     final snapshots = parseWebUsage(service, raw, DateTime.now());
+    final previous = state.accounts[snapshots.first.accountKey];
     await saveWebUsage(
       repository,
       service,
       snapshots,
       ref.read(retentionProvider),
+      profile,
     );
+    if (previous?.profile case final old? when old != profile) {
+      await _clearSession(old);
+    }
     state = await loadWebUsage(repository);
     final tracker = ref.read(trackerProvider);
     await ref
@@ -502,24 +575,33 @@ class WebUsageController extends Notifier<WebUsageView> {
           tracker.copyWith(
             sample: false,
             services: {...tracker.services, service}.toList(),
-            selectedAccounts: {
-              ...tracker.selectedAccounts,
-              service.name: snapshots.first.accountId,
-            },
           ),
         );
   }
 
-  // The cookie API clears every site at once, so sign-out covers all services.
-  Future<void> signOut() async {
-    await WebViewCookieManager().clearCookies();
-    await WebViewController().clearLocalStorage();
+  /// Accounts that [signOut] of [key] ends: all that share its session.
+  Set<String> sharing(String key) {
+    final account = state.accounts[key];
+    return account?.profile != null
+        ? {key}
+        : {
+            for (final MapEntry(:key, :value) in state.accounts.entries)
+              if (value.profile == null) key,
+          };
+  }
+
+  Future<void> signOut(String key) async {
     final repository = ref.read(quotaRepositoryProvider);
     if (repository == null) return;
-    await repository.saveCompanionStatus(
+    final ended = sharing(key);
+    await _clearSession(state.accounts[key]?.profile);
+    await repository.updateAccounts(
       webDataset,
-      const CompanionStatus(null, {}),
+      (accounts) => accounts.removeWhere((key, _) => ended.contains(key)),
     );
     state = await loadWebUsage(repository);
   }
+
+  Future<void> _clearSession(String? profile) =>
+      launcherChannel.invokeMethod<void>('clearProfile', profile);
 }

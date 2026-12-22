@@ -5,9 +5,35 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:quotalens/design.dart';
 import 'package:quotalens/main.dart';
 import 'package:quotalens/quota.dart';
+import 'package:quotalens/sync/model.dart';
+import 'package:quotalens/sync/web.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _SignedIn extends WebUsageController {
+  @override
+  WebUsageView build() {
+    final now = DateTime.now();
+    final reset = now.toUtc().add(const Duration(hours: 3)).toIso8601String();
+    return WebUsageView(
+      accounts: const {
+        'claude/a': WebAccount(profile: 'a'),
+        'claude/b': WebAccount(connected: false, profile: 'b'),
+      },
+      readings: [
+        for (final id in ['a', 'b'])
+          ...parseWebUsage(
+            QuotaService.claude,
+            '{"account":"$id","label":"$id.long.address@company-example.com","plan":"max_5x","usage":{"five_hour":{"utilization":42,"resets_at":"$reset"},"seven_day":{"utilization":70,"resets_at":"$reset"},"seven_day_opus":{"utilization":88}}}',
+            now,
+          ),
+      ],
+      lastSync: now,
+    );
+  }
+}
 
 // Any RenderFlex overflow fails these tests automatically.
 void main() {
@@ -62,7 +88,6 @@ void main() {
         '/settings',
         '/activity',
         '/widgets',
-        '/companion',
       ]) {
         router.go(path);
         await tester.pumpAndSettle();
@@ -79,6 +104,60 @@ void main() {
       await tester.tap(find.byTooltip('Add threshold rule'));
       await tester.pumpAndSettle();
       expect(find.text('Add rule'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('two accounts fit ${width.toInt()}dp at ${scale}x text', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 3500);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      SharedPreferences.setMockInitialValues({
+        Tracker.storageKey: const TrackerState(onboarded: true).encode(),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesProvider.overrideWithValue(prefs),
+            webUsageProvider.overrideWith(_SignedIn.new),
+          ],
+          child: const MainApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
+      for (final path in [
+        '/providers',
+        '/overview/provider/claude?account=b',
+        '/overview/provider/antigravity',
+        '/settings',
+        '/activity',
+        '/widgets',
+        '/alerts',
+        '/analytics',
+      ]) {
+        router.go(path);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byType(PickerPill).first);
+      await tester.pumpAndSettle();
+      // Sheets cover the tab bar.
+      expect(
+        ModalRoute.of(tester.element(find.text('Account').last))?.navigator,
+        Navigator.of(
+          tester.element(find.byType(Scaffold).first),
+          rootNavigator: true,
+        ),
+      );
+      await tester.tap(
+        find.text('Claude · b.long.address@company-example.com').last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('b.long.address'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

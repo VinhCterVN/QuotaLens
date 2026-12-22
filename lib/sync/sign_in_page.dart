@@ -10,15 +10,19 @@ import '../quota.dart';
 import 'web.dart';
 
 class SignInPage extends ConsumerStatefulWidget {
-  const SignInPage(this.service, {super.key});
+  const SignInPage(this.service, {super.key, this.account});
   final QuotaService service;
+
+  /// Existing account to sign in to again; null adds a new one.
+  final String? account;
 
   @override
   ConsumerState<SignInPage> createState() => _SignInPageState();
 }
 
 class _SignInPageState extends ConsumerState<SignInPage> {
-  late final WebViewController controller;
+  WebViewController? controller;
+  String? profile;
   late String host = webHosts[widget.service]!;
   Timer? _check;
   bool loading = true, checking = false;
@@ -27,9 +31,17 @@ class _SignInPageState extends ConsumerState<SignInPage> {
   @override
   void initState() {
     super.initState();
-    controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    try {
+      final saved = ref
+          .read(webUsageProvider)
+          .accounts['${widget.service.name}/${widget.account}'];
+      profile = saved == null ? await newWebProfile() : saved.profile;
+      final opened = await openWebProfile(profile);
+      await opened.setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) =>
               const {
@@ -50,13 +62,20 @@ class _SignInPageState extends ConsumerState<SignInPage> {
             _checkSoon();
           },
         ),
-      )
-      ..loadRequest(
+      );
+      if (!mounted) return;
+      setState(() => controller = opened);
+      await opened.loadRequest(
         Uri.https(
           webHosts[widget.service]!,
           widget.service == QuotaService.chatgpt ? '/auth/login' : '/login',
         ),
       );
+    } on WebUsageFailure catch (failure) {
+      _update(() => message = failure.message);
+    } on Exception {
+      _update(() => message = 'The sign-in page could not be opened.');
+    }
   }
 
   @override
@@ -76,12 +95,16 @@ class _SignInPageState extends ConsumerState<SignInPage> {
   }
 
   Future<void> connect({bool quiet = false}) async {
-    if (checking || !mounted || host != webHosts[widget.service]) return;
+    final view = controller;
+    if (view == null || checking || !mounted) return;
+    if (host != webHosts[widget.service]) return;
     setState(() => checking = true);
     try {
-      final raw = await readUsagePage(controller, widget.service);
+      final raw = await readUsagePage(view, widget.service);
       if (!mounted) return;
-      await ref.read(webUsageProvider.notifier).connect(widget.service, raw);
+      await ref
+          .read(webUsageProvider.notifier)
+          .connect(widget.service, raw, profile);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${widget.service.short} is connected')),
@@ -122,7 +145,11 @@ class _SignInPageState extends ConsumerState<SignInPage> {
             height: 2,
             child: loading || checking ? const LinearProgressIndicator() : null,
           ),
-          Expanded(child: WebViewWidget(controller: controller)),
+          Expanded(
+            child: controller == null
+                ? const SizedBox.shrink()
+                : WebViewWidget(controller: controller!),
+          ),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(16),

@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quotalens/quota.dart';
-import 'package:quotalens/sync/controller.dart';
 import 'package:quotalens/sync/model.dart';
 import 'package:quotalens/sync/web.dart';
 
@@ -60,20 +59,62 @@ void main() {
       'seven_day',
       'seven_day_opus_5',
     ]);
+    const account = (service: QuotaService.claude, id: 'org-1');
     final state = TrackerState(
-      companion: const CompanionView().merge(
-        {rows.first.accountKey: 'connected'},
-        rows,
-        now,
+      web: WebUsageView(
+        accounts: {account.key: const WebAccount()},
+        readings: rows,
       ),
-      webAccounts: {rows.first.accountKey: 'connected'},
     );
     expect(state.connected, isTrue);
-    expect(state.webStatus(QuotaService.claude), 'connected');
-    expect(
-      state.latest(QuotaService.claude, QuotaBucket.weekly, now)?.remaining,
-      80,
+    expect(state.latest(account, QuotaBucket.weekly, now)?.remaining, 80);
+  });
+
+  test('accounts of one provider keep separate quotas and names', () {
+    List<QuotaSnapshot> usage(String id, int used) => parseWebUsage(
+      QuotaService.claude,
+      '{"account":"$id","label":"$id@example.com","usage":{"five_hour":{"utilization":$used}}}',
+      now,
     );
+    final state = TrackerState(
+      services: const [QuotaService.claude, QuotaService.antigravity],
+      web: WebUsageView(
+        accounts: const {
+          'claude/work': WebAccount(profile: 'a'),
+          'claude/home': WebAccount(connected: false, profile: 'b'),
+        },
+        readings: [...usage('work', 10), ...usage('home', 95)],
+      ),
+    );
+    expect(state.accounts.map((item) => item.key), [
+      'claude/work',
+      'claude/home',
+      'antigravity/manual',
+    ]);
+    final [work, home, manual] = state.accounts;
+    int? left(QuotaAccount account) =>
+        state.latest(account, QuotaBucket.session, now)?.remaining;
+    expect([left(work), left(home), left(manual)], [90, 5, null]);
+    expect(state.accountTitle(home), 'Claude · home@example.com');
+    expect(state.signInExpired(home), isTrue);
+    expect(state.accountHistory(work, now).single.account, work);
+    final chosen = state.copyWith(widgetAccounts: ['claude/home', 'gone']);
+    expect(chosen.launcherAccounts, [home]);
+  });
+
+  test('a session holds one account per provider', () {
+    final accounts = <String, WebAccount>{
+      'claude/one': const WebAccount(),
+      'chatgpt/one': const WebAccount(),
+      'claude/two': const WebAccount(profile: 'p2'),
+    };
+    // The shared session switched to another Claude account.
+    linkAccount(accounts, QuotaService.claude, 'claude/three', null);
+    expect(accounts.keys, ['chatgpt/one', 'claude/two', 'claude/three']);
+    // Signing in again elsewhere moves the account to the new session.
+    linkAccount(accounts, QuotaService.claude, 'claude/two', 'p4');
+    expect(accounts['claude/two']?.profile, 'p4');
+    expect(accounts, hasLength(3));
   });
 
   test('ChatGPT windows use their reported length and refusal flag', () {

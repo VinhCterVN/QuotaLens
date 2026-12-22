@@ -570,3 +570,84 @@ class PageList extends StatelessWidget {
         : RefreshIndicator(onRefresh: onRefresh!, child: list);
   }
 }
+
+/// Every bottom sheet covers the whole app, including the tab bar.
+Future<T?> showQuotaSheet<T>(BuildContext context, WidgetBuilder builder) =>
+    showModalBottomSheet<T>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: builder,
+    );
+
+/// Asks for one of [options]; returns its index.
+Future<int?> pickOption(
+  BuildContext context, {
+  required String title,
+  required List<String> options,
+  required int selected,
+  Widget Function(int index)? leading,
+}) => showQuotaSheet<int>(
+  context,
+  (context) => SingleChildScrollView(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+        ),
+        for (final (index, label) in options.indexed)
+          ListTile(
+            leading: leading?.call(index),
+            title: Text(label),
+            selected: index == selected,
+            trailing: index == selected ? const Icon(Icons.check) : null,
+            onTap: () => Navigator.pop(context, index),
+          ),
+      ],
+    ),
+  ),
+);
+
+/// Compact control showing the current choice; opens a picker.
+class PickerPill extends StatelessWidget {
+  const PickerPill(
+    this.value, {
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.leading,
+  });
+  final String value, label;
+  final VoidCallback onPressed;
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    child: OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.only(left: 12, right: 8),
+        foregroundColor: context.colors.onSurface,
+        backgroundColor: context.colors.surface,
+        side: BorderSide(color: context.colors.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          if (leading != null) ...[leading!, const SizedBox(width: 8)],
+          Expanded(
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          const Icon(Icons.expand_more, size: 16),
+        ],
+      ),
+    ),
+  );
+}

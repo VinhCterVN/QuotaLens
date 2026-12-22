@@ -48,7 +48,8 @@ class QuotaSyncJob : JobService() {
             val runtime = FlutterEngine(applicationContext)
             engine = runtime
             MethodChannel(runtime.dartExecutor.binaryMessenger, "dev.quotalens/launcher")
-                .setMethodCallHandler { call, result ->
+                                .setMethodCallHandler { call, result ->
+                    if (WebProfiles.handle(call, result, runtime)) return@setMethodCallHandler
                     when (call.method) {
                         "update" -> {
                             val data = call.arguments as? Map<*, *>
@@ -139,7 +140,9 @@ class QuotaSyncJob : JobService() {
 
 class QuotaRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        QuotaSyncJob.refresh(context)
+                // Also fires when a quota window resets, so expired numbers disappear.
+        QuotaWidget.updateAll(context)
+        if (QuotaWidget.connected(context)) QuotaSyncJob.refresh(context)
     }
 }
 

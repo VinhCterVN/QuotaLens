@@ -2,7 +2,7 @@ enum QuotaKind { subscription, apiUsage, rateLimit, credits, billing }
 
 enum QuotaAvailability { available, exhausted, resetPending, unknown, disabled }
 
-enum QuotaSource { manual, codex, claudeStatus, antigravityStatus, web }
+enum QuotaSource { manual, web }
 
 class QuotaSnapshot {
   const QuotaSnapshot({
@@ -174,90 +174,11 @@ class QuotaSnapshot {
   }
 }
 
-enum IntegrationState {
-  unconfigured,
-  connecting,
-  syncing,
-  connected,
-  offline,
-  expired,
-  rateLimited,
-  failed,
-}
+/// A provider account signed in on this phone.
+class WebAccount {
+  const WebAccount({this.connected = true, this.profile});
+  final bool connected;
 
-class ProviderCapability {
-  const ProviderCapability(
-    this.id,
-    this.name,
-    this.interface, {
-    this.direct = false,
-    this.oauth = false,
-    this.multipleBuckets = true,
-    this.eventDriven = false,
-    this.manual = true,
-    this.companion = true,
-    this.creditBalance = false,
-  });
-
-  final String id, name, interface;
-  final bool direct,
-      oauth,
-      multipleBuckets,
-      eventDriven,
-      manual,
-      companion,
-      creditBalance;
-}
-
-const quotaProviders = <String, ProviderCapability>{
-  'chatgpt': ProviderCapability(
-    'chatgpt',
-    'OpenAI ChatGPT and Codex',
-    'Codex App Server',
-    creditBalance: true,
-  ),
-  'claude': ProviderCapability(
-    'claude',
-    'Anthropic Claude and Claude Code',
-    'Claude Code Status Line',
-    eventDriven: true,
-  ),
-  'antigravity': ProviderCapability(
-    'antigravity',
-    'Google Antigravity',
-    'Antigravity Status Line',
-    eventDriven: true,
-  ),
-};
-
-class CompanionSession {
-  const CompanionSession(this.base, this.token, this.dataset);
-  final Uri base;
-  final String token, dataset;
-}
-
-class SnapshotPage {
-  const SnapshotPage(this.snapshots, this.cursor, this.more);
-  final List<QuotaSnapshot> snapshots;
-  final int cursor;
-  final bool more;
-}
-
-class CompanionStatus {
-  const CompanionStatus(this.lastHeartbeat, this.connections);
-  final DateTime? lastHeartbeat;
-  final Map<String, String> connections;
-
-  factory CompanionStatus.fromJson(Map<String, dynamic> json) =>
-      CompanionStatus(
-        json['lastHeartbeat'] is String
-            ? DateTime.tryParse(json['lastHeartbeat'] as String)
-            : null,
-        json['accounts'] is Map<String, dynamic>
-            ? (json['accounts'] as Map<String, dynamic>).map(
-                (key, value) =>
-                    MapEntry(key, value is String ? value : 'unknown'),
-              )
-            : const {},
-      );
+  /// WebView profile holding this account's session; null is the shared one.
+  final String? profile;
 }

@@ -4,36 +4,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'sync/controller.dart';
 import 'sync/model.dart';
 import 'sync/repository.dart';
 import 'sync/web.dart';
 
 enum QuotaService {
-  claude(
-    'Anthropic Claude',
-    'Claude',
-    'https://claude.ai/settings/usage',
-    Icons.auto_awesome_outlined,
-  ),
-  chatgpt(
-    'OpenAI ChatGPT',
-    'ChatGPT',
-    'https://chatgpt.com/settings/usage',
-    Icons.center_focus_weak,
-  ),
+  claude('Anthropic Claude', 'Claude', 'https://claude.ai/settings/usage'),
+  chatgpt('OpenAI ChatGPT', 'ChatGPT', 'https://chatgpt.com/settings/usage'),
   antigravity(
     'Google Antigravity',
     'Antigravity',
     'https://play.google.com/store/apps/details?id=com.google.android.apps.antigravity',
-    Icons.auto_awesome,
   );
 
-  const QuotaService(this.label, this.short, this.usageUrl, this.icon);
+  const QuotaService(this.label, this.short, this.usageUrl);
   final String label;
   final String short;
   final String usageUrl;
-  final IconData icon;
+}
+
+/// One tracked account; a null [id] means readings entered by hand.
+typedef QuotaAccount = ({QuotaService service, String? id});
+
+extension QuotaAccountKey on QuotaAccount {
+  String get key => '${service.name}/${id ?? 'manual'}';
 }
 
 enum QuotaBucket {
@@ -52,6 +46,7 @@ class QuotaReading {
     this.recordedAt,
     this.resetsAt, {
     this.displayLabel,
+    this.accountId,
   });
 
   final QuotaService service;
@@ -59,7 +54,9 @@ class QuotaReading {
   final int remaining;
   final DateTime recordedAt;
   final DateTime? resetsAt;
-  final String? displayLabel;
+  final String? displayLabel, accountId;
+
+  QuotaAccount get account => (service: service, id: accountId);
 
   bool expiredAt(DateTime time) => resetsAt?.isAfter(time) == false;
 
@@ -151,10 +148,8 @@ class TrackerState {
     this.readings = const [],
     this.rules = defaultRules,
     this.alertsClearedAt,
-    this.selectedAccounts = const {},
-    this.companion = const CompanionView(),
-    this.webAccounts = const {},
-    this.widgetServices = const [],
+    this.web = const WebUsageView(),
+    this.widgetAccounts = const [],
     this.backgroundMinutes = 30,
     this.pushNotifications = false,
     this.retentionDays = 180,
@@ -170,12 +165,10 @@ class TrackerState {
   final List<QuotaReading> readings;
   final List<QuotaRule> rules;
   final DateTime? alertsClearedAt;
-  final Map<String, String> selectedAccounts;
-  final CompanionView companion;
+  final WebUsageView web;
 
-  /// Accounts signed in on this phone; also merged into [companion].
-  final Map<String, String> webAccounts;
-  final List<QuotaService> widgetServices;
+  /// Account keys shown on home-screen widgets; empty shows all.
+  final List<String> widgetAccounts;
   final int backgroundMinutes, retentionDays;
   final bool pushNotifications;
 
@@ -190,10 +183,8 @@ class TrackerState {
     List<QuotaReading>? readings,
     List<QuotaRule>? rules,
     DateTime? alertsClearedAt,
-    Map<String, String>? selectedAccounts,
-    CompanionView? companion,
-    Map<String, String>? webAccounts,
-    List<QuotaService>? widgetServices,
+    WebUsageView? web,
+    List<String>? widgetAccounts,
     int? backgroundMinutes,
     int? retentionDays,
     bool? pushNotifications,
@@ -208,66 +199,73 @@ class TrackerState {
     readings: readings ?? this.readings,
     rules: rules ?? this.rules,
     alertsClearedAt: alertsClearedAt ?? this.alertsClearedAt,
-    selectedAccounts: selectedAccounts ?? this.selectedAccounts,
-    companion: companion ?? this.companion,
-    webAccounts: webAccounts ?? this.webAccounts,
-    widgetServices: widgetServices ?? this.widgetServices,
+    web: web ?? this.web,
+    widgetAccounts: widgetAccounts ?? this.widgetAccounts,
     backgroundMinutes: backgroundMinutes ?? this.backgroundMinutes,
     retentionDays: retentionDays ?? this.retentionDays,
     pushNotifications: pushNotifications ?? this.pushNotifications,
   );
 
-  List<QuotaService> get launcherServices => widgetServices.isEmpty
-      ? services
-      : widgetServices.where(services.contains).toList();
+  List<QuotaAccount> accountsFor(QuotaService service) {
+    final prefix = '${service.name}/';
+    final signedIn = [
+      if (!sample)
+        for (final key in web.accounts.keys)
+          if (key.startsWith(prefix))
+            (service: service, id: key.substring(prefix.length)),
+    ];
+    return signedIn.isEmpty ? [(service: service, id: null)] : signedIn;
+  }
+
+  List<QuotaAccount> get accounts => [
+    for (final service in services) ...accountsFor(service),
+  ];
+
+  List<QuotaAccount> get launcherAccounts {
+    final chosen = accounts
+        .where((account) => widgetAccounts.contains(account.key))
+        .toList();
+    return chosen.isEmpty ? accounts : chosen;
+  }
+
+  /// Email or organization of a signed-in account.
+  String? accountLabel(QuotaAccount account) => account.id == null
+      ? null
+      : web
+                .latest(account.key)
+                .map((item) => item.accountLabel)
+                .nonNulls
+                .firstOrNull ??
+            account.id;
+
+  /// Provider name, with the account when there is more than one.
+  String accountTitle(QuotaAccount account) =>
+      accountsFor(account.service).length < 2
+      ? account.service.short
+      : '${account.service.short} · ${accountLabel(account)}';
 
   /// Whether quotas can be refreshed without typing them in.
-  bool get connected => companion.address != null || webAccounts.isNotEmpty;
+  bool get connected => web.accounts.isNotEmpty;
 
-  /// Sign-in status when [service] is shown from an account on this phone.
-  String? webStatus(QuotaService service) =>
-      webAccounts['${service.name}/${activeAccount(service)}'];
+  bool signInExpired(QuotaAccount account) =>
+      web.accounts[account.key]?.connected == false;
 
-  String? activeAccount(QuotaService service) {
-    final selection = selectedAccounts[service.name];
-    if (selection == QuotaRepository.manualDataset) return null;
-    final accounts = companion
-        .latest(provider: service.name)
-        .where((snapshot) => snapshot.kind == QuotaKind.subscription)
-        .map((snapshot) => snapshot.accountId)
-        .toSet();
-    accounts.addAll(
-      companion.accounts.keys
-          .where((key) => key.startsWith('${service.name}/'))
-          .map((key) => key.split('/').last),
-    );
-    return accounts.contains(selection) ? selection : accounts.firstOrNull;
-  }
+  Iterable<QuotaSnapshot> accountSnapshots(QuotaAccount account) =>
+      sample || account.id == null
+      ? const []
+      : web.readings.where((item) => item.accountKey == account.key);
 
-  Iterable<QuotaSnapshot> providerSnapshots(QuotaService service) {
-    final account = activeAccount(service);
-    if (sample || account == null) return const [];
-    return companion.readings.where(
-      (snapshot) =>
-          snapshot.providerId == service.name && snapshot.accountId == account,
-    );
-  }
+  Map<String, QuotaSnapshot> newestBuckets(QuotaAccount account) =>
+      sample || account.id == null
+      ? const {}
+      : {
+          for (final snapshot in web.latest(account.key))
+            snapshot.bucketId: snapshot,
+        };
 
-  Map<String, QuotaSnapshot> newestBuckets(QuotaService service) {
-    final account = activeAccount(service);
-    if (sample || account == null) return const {};
-    return {
-      for (final snapshot in companion.latest(
-        provider: service.name,
-        account: account,
-      ))
-        snapshot.bucketId: snapshot,
-    };
-  }
-
-  Map<QuotaBucket, QuotaSnapshot> _summaryBuckets(QuotaService service) {
+  Map<QuotaBucket, QuotaSnapshot> _summaryBuckets(QuotaAccount account) {
     final buckets =
-        newestBuckets(service).values
+        newestBuckets(account).values
             .where(
               (snapshot) =>
                   snapshot.kind == QuotaKind.subscription && !snapshot.disabled,
@@ -290,19 +288,20 @@ class TrackerState {
   }
 
   QuotaReading? _project(
-    QuotaService service,
+    QuotaAccount account,
     QuotaBucket bucket,
     QuotaSnapshot snapshot,
   ) {
     final remaining = snapshot.remainingPercent;
     if (remaining == null || snapshot.disabled) return null;
     return QuotaReading(
-      service,
+      account.service,
       bucket,
       remaining == 0 ? 0 : remaining.round().clamp(1, 100),
       snapshot.capturedAt,
       snapshot.resetsAt,
       displayLabel: snapshot.label,
+      accountId: account.id,
     );
   }
 
@@ -311,38 +310,42 @@ class TrackerState {
       yield* sampleReadings(sampleSince ?? now);
       return;
     }
-    final manualServices = QuotaService.values
-        .where((service) => activeAccount(service) == null)
-        .toSet();
-    yield* readings.where(
-      (reading) => manualServices.contains(reading.service),
-    );
-    for (final service in QuotaService.values) {
-      if (manualServices.contains(service)) continue;
-      final buckets = {
-        for (final entry in _summaryBuckets(service).entries)
-          entry.value.bucketId: entry.key,
-      };
-      for (final snapshot in providerSnapshots(service)) {
-        if (buckets[snapshot.bucketId] case final bucket?) {
-          if (_project(service, bucket, snapshot) case final reading?) {
-            yield reading;
-          }
+    for (final account in QuotaService.values.expand(accountsFor)) {
+      yield* accountHistory(account, now);
+    }
+  }
+
+  Iterable<QuotaReading> accountHistory(
+    QuotaAccount account,
+    DateTime now,
+  ) sync* {
+    if (sample || account.id == null) {
+      yield* (sample ? sampleReadings(sampleSince ?? now) : readings).where(
+        (reading) => reading.service == account.service,
+      );
+      return;
+    }
+    final buckets = {
+      for (final entry in _summaryBuckets(account).entries)
+        entry.value.bucketId: entry.key,
+    };
+    for (final snapshot in accountSnapshots(account)) {
+      if (buckets[snapshot.bucketId] case final bucket?) {
+        if (_project(account, bucket, snapshot) case final reading?) {
+          yield reading;
         }
       }
     }
   }
 
-  QuotaReading? latest(QuotaService service, QuotaBucket bucket, DateTime now) {
-    if (!sample && activeAccount(service) != null) {
-      final snapshot = _summaryBuckets(service)[bucket];
-      return snapshot == null ? null : _project(service, bucket, snapshot);
+  QuotaReading? latest(QuotaAccount account, QuotaBucket bucket, DateTime now) {
+    if (!sample && account.id != null) {
+      final snapshot = _summaryBuckets(account)[bucket];
+      return snapshot == null ? null : _project(account, bucket, snapshot);
     }
     QuotaReading? result;
-    for (final reading
-        in sample ? sampleReadings(sampleSince ?? now) : readings) {
-      if (reading.service == service &&
-          reading.bucket == bucket &&
+    for (final reading in accountHistory(account, now)) {
+      if (reading.bucket == bucket &&
           (result == null || !reading.recordedAt.isBefore(result.recordedAt))) {
         result = reading;
       }
@@ -361,8 +364,7 @@ class TrackerState {
       'readings': readings.map((reading) => reading.toJson()).toList(),
     'rules': rules.map((rule) => rule.toJson()).toList(),
     'alertsClearedAt': alertsClearedAt?.toIso8601String(),
-    'selectedAccounts': selectedAccounts,
-    'widgetServices': widgetServices.map((service) => service.name).toList(),
+    'widgetAccounts': widgetAccounts,
     'backgroundMinutes': backgroundMinutes,
     'retentionDays': retentionDays,
     'pushNotifications': pushNotifications,
@@ -396,15 +398,8 @@ class TrackerState {
       alertsClearedAt: DateTime.tryParse(
         json['alertsClearedAt'] as String? ?? '',
       ),
-      selectedAccounts:
-          (json['selectedAccounts'] as Map?)?.cast<String, String>() ??
-          const {},
-      widgetServices:
-          (json['widgetServices'] as List?)
-              ?.cast<String>()
-              .map(QuotaService.values.byName)
-              .toList() ??
-          const [],
+      widgetAccounts:
+          (json['widgetAccounts'] as List?)?.cast<String>() ?? const [],
       backgroundMinutes: (json['backgroundMinutes'] as int? ?? 30).clamp(
         15,
         240,
@@ -419,22 +414,13 @@ final preferencesProvider = Provider<SharedPreferences>(
   (ref) => throw StateError('Preferences are required'),
 );
 final trackerProvider = NotifierProvider<Tracker, TrackerState>(Tracker.new);
-final trackerViewProvider = Provider<TrackerState>((ref) {
-  final web = ref.watch(webUsageProvider);
-  return ref
-      .watch(trackerProvider)
-      .copyWith(
-        companion: ref
-            .watch(companionProvider)
-            .merge(web.accounts, web.readings, web.lastSync),
-        webAccounts: web.accounts,
-      );
-});
+final trackerViewProvider = Provider<TrackerState>(
+  (ref) =>
+      ref.watch(trackerProvider).copyWith(web: ref.watch(webUsageProvider)),
+);
 
-Future<void> refreshQuotas(WidgetRef ref) => Future.wait([
-  ref.read(companionProvider.notifier).refresh(requestNew: true),
-  ref.read(webUsageProvider.notifier).refresh(force: true),
-]);
+Future<void> refreshQuotas(WidgetRef ref) =>
+    ref.read(webUsageProvider.notifier).refresh(force: true);
 final initialManualReadingsProvider = Provider<List<QuotaReading>?>(
   (ref) => null,
 );
@@ -467,10 +453,7 @@ class Tracker extends Notifier<TrackerState> {
 
   Future<void> update(TrackerState next) {
     final preferences = ref.read(preferencesProvider);
-    final base = next.copyWith(
-      companion: const CompanionView(),
-      webAccounts: const {},
-    );
+    final base = next.copyWith(web: const WebUsageView());
     final updated = base.sample && !state.sample
         ? base.copyWith(sampleSince: DateTime.now())
         : base;
@@ -503,14 +486,7 @@ class Tracker extends Notifier<TrackerState> {
       );
     }
     await update(
-      state.copyWith(
-        sample: false,
-        readings: [...state.readings, reading],
-        selectedAccounts: {
-          ...state.selectedAccounts,
-          reading.service.name: QuotaRepository.manualDataset,
-        },
-      ),
+      state.copyWith(sample: false, readings: [...state.readings, reading]),
     );
   }
 }

@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show mapEquals;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,9 +10,7 @@ import 'platform.dart';
 import 'provider_pages.dart';
 import 'quota.dart';
 import 'secondary_pages.dart';
-import 'sync/controller.dart';
-import 'sync/model.dart';
-import 'sync/pages.dart';
+
 import 'sync/repository.dart';
 import 'sync/sign_in_page.dart';
 import 'sync/web.dart';
@@ -141,7 +137,10 @@ class _MainAppState extends ConsumerState<MainApp> {
                               ? const Center(
                                   child: Text('Provider unavailable'),
                                 )
-                              : ProviderDetailPage(service),
+                              : ProviderDetailPage(
+                                  service,
+                                  account: state.uri.queryParameters['account'],
+                                ),
                           const Offset(.09, 0),
                         );
                       },
@@ -180,31 +179,20 @@ class _MainAppState extends ConsumerState<MainApp> {
             state,
             SignInPage(
               QuotaService.values.byName(state.pathParameters['service']!),
+              account: state.uri.queryParameters['account'],
             ),
             const Offset(.12, 0),
           ),
         ),
-        GoRoute(
-          path: '/companion',
-          pageBuilder: (_, state) =>
-              _motionPage(state, const CompanionPage(), const Offset(.12, 0)),
-        ),
       ],
     );
-    final companion = ref.read(companionProvider.notifier);
+
     final web = ref.read(webUsageProvider.notifier);
-    lifecycle = AppLifecycleListener(
-      onResume: () {
-        unawaited(companion.refresh());
-        unawaited(web.refresh());
-      },
-    );
+    lifecycle = AppLifecycleListener(onResume: () => unawaited(web.refresh()));
     launcherChannel.setMethodCallHandler((call) async {
-      if (call.method == 'networkAvailable') {
-        await Future.wait([companion.refresh(), web.refresh()]);
-      }
+      if (call.method == 'networkAvailable') await web.refresh();
     });
-    unawaited(companion.start());
+
     unawaited(web.start());
     unawaited(syncLauncher(ref.read(trackerViewProvider)));
   }
@@ -222,16 +210,12 @@ class _MainAppState extends ConsumerState<MainApp> {
     final state = ref.watch(trackerViewProvider);
     ref.listen(trackerViewProvider, (previous, next) {
       unawaited(syncLauncher(next));
-      if (previous?.companion.address != next.companion.address ||
-          !mapEquals(previous?.webAccounts, next.webAccounts) ||
-          previous?.backgroundMinutes != next.backgroundMinutes ||
-          (previous?.companion.status != next.companion.status &&
-              next.companion.status == IntegrationState.expired)) {
+      if (!identical(previous?.web, next.web) ||
+          previous?.backgroundMinutes != next.backgroundMinutes) {
         unawaited(configureBackgroundSync(next));
       }
       final repository = ref.read(quotaRepositoryProvider);
-      if (repository != null &&
-          next.companion.status != IntegrationState.syncing) {
+      if (repository != null) {
         unawaited(publishQuotaNotifications(next, repository));
       }
     });

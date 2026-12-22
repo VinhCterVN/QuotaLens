@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide Badge;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'accounts.dart';
 import 'design.dart';
 import 'platform.dart';
 import 'provider_pages.dart';
@@ -9,7 +10,6 @@ import 'quota.dart';
 import 'trend.dart';
 import 'sync/model.dart';
 import 'sync/notices.dart';
-import 'sync/pages.dart';
 import 'sync/web.dart';
 
 class OnboardingPage extends ConsumerStatefulWidget {
@@ -167,6 +167,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                               in QuotaService.values.indexed) ...[
                             if (index > 0) const Divider(),
                             ListTile(
+                              leading: ProviderLogo(service, size: 28),
                               title: Text(
                                 service.label,
                                 style: Theme.of(context).textTheme.titleMedium,
@@ -252,10 +253,9 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 }
 
 Future<void> chooseExport(BuildContext context, TrackerState state) async {
-  final csv = await showModalBottomSheet<bool>(
-    context: context,
-    showDragHandle: true,
-    builder: (context) => SafeArea(
+  final csv = await showQuotaSheet<bool>(
+    context,
+    (context) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -292,7 +292,7 @@ class AnalyticsPage extends ConsumerStatefulWidget {
 }
 
 class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
-  QuotaService service = QuotaService.claude;
+  String? accountKey;
   QuotaBucket bucket = QuotaBucket.session;
   int range = 1;
   String? bucketId;
@@ -302,10 +302,15 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(trackerViewProvider);
     final now = watchClock(ref);
-    final services = state.services.isEmpty
-        ? QuotaService.values
-        : state.services;
-    final active = services.contains(service) ? service : services.first;
+    final accounts = state.accounts.isEmpty
+        ? [
+            for (final service in QuotaService.values)
+              (service: service, id: null),
+          ]
+        : state.accounts;
+    final active =
+        accounts.where((item) => item.key == accountKey).firstOrNull ??
+        accounts.first;
     final buckets = state
         .newestBuckets(active)
         .values
@@ -314,7 +319,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
     final selected =
         buckets.where((item) => item.bucketId == bucketId).firstOrNull ??
         buckets.firstOrNull;
-    final history = state.history(now).toList();
+    final history = state.accountHistory(active, now).toList();
     final start = range == 4
         ? custom!.start
         : now.subtract(Duration(days: [1, 7, 30, 90][range]));
@@ -324,11 +329,11 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
     final visibleHistory = selected == null
         ? history
         : [
-            for (final snapshot in state.providerSnapshots(active))
+            for (final snapshot in state.accountSnapshots(active))
               if (snapshot.bucketId == selected.bucketId && !snapshot.disabled)
                 if (snapshot.remainingPercent case final percent?)
                   QuotaReading(
-                    active,
+                    active.service,
                     bucket,
                     percent.round(),
                     snapshot.capturedAt,
@@ -339,7 +344,6 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
         visibleHistory
             .where(
               (reading) =>
-                  reading.service == active &&
                   reading.bucket == bucket &&
                   !reading.recordedAt.isBefore(start) &&
                   reading.recordedAt.isBefore(end),
@@ -357,7 +361,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
     if (selected != null) {
       final series =
           state
-              .providerSnapshots(active)
+              .accountSnapshots(active)
               .where((item) => item.bucketId == selected.bucketId)
               .toList()
             ..sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
@@ -407,59 +411,113 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
           child: PageList(
             storageKey: 'analytics',
             children: [
-              Filters(
-                options: const ['24h', '7d', '30d', '90d', 'Custom'],
-                selected: range,
-                onSelected: (index) async {
-                  if (index != 4) {
-                    setState(() => range = index);
-                    return;
-                  }
-                  final dates = await showDateRangePicker(
-                    context: context,
-                    firstDate: DateTime(2020),
-                    lastDate: now,
-                    initialDateRange: custom,
-                  );
-                  if (mounted && dates != null) {
-                    setState(() {
-                      range = index;
-                      custom = dates;
-                    });
-                  }
-                },
-              ),
-              Filters(
-                options: [
-                  for (final item in services) item.short,
-                  if (selected == null) bucket.label,
+              Row(
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: PickerPill(
+                      active.service.short,
+                      label: 'Account',
+                      leading: ProviderLogo(active.service, size: 18),
+                      onPressed: () async {
+                        final index = await pickOption(
+                          context,
+                          title: 'Account',
+                          options: [
+                            for (final item in accounts)
+                              state.accountTitle(item),
+                          ],
+                          selected: accounts.indexOf(active),
+                          leading: (index) =>
+                              ProviderLogo(accounts[index].service),
+                        );
+                        if (index == null || !mounted) return;
+                        setState(() {
+                          accountKey = accounts[index].key;
+                          bucketId = null;
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 4,
+                    child: PickerPill(
+                      (selected?.label ?? bucket.label).replaceAll(
+                        ' window',
+                        '',
+                      ),
+                      label: 'Quota window',
+                      onPressed: () async {
+                        final index = await pickOption(
+                          context,
+                          title: 'Quota window',
+                          options: [
+                            if (selected == null)
+                              for (final item in QuotaBucket.values) item.label
+                            else
+                              for (final item in buckets) item.label,
+                          ],
+                          selected: selected == null
+                              ? bucket.index
+                              : buckets.indexOf(selected),
+                        );
+                        if (index == null || !mounted) return;
+                        setState(() {
+                          if (selected == null) {
+                            bucket = QuotaBucket.values[index];
+                          } else {
+                            bucketId = buckets[index].bucketId;
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: PickerPill(
+                      const ['24h', '7d', '30d', '90d', 'Custom'][range],
+                      label: 'Time range',
+                      onPressed: () async {
+                        final index = await pickOption(
+                          context,
+                          title: 'Time range',
+                          options: const [
+                            'Last 24 hours',
+                            'Last 7 days',
+                            'Last 30 days',
+                            'Last 90 days',
+                            'Custom range',
+                          ],
+                          selected: range,
+                        );
+                        if (index == null || !context.mounted) return;
+                        final dates = index == 4
+                            ? await showDateRangePicker(
+                                context: context,
+                                firstDate: DateTime(2020),
+                                lastDate: now,
+                                initialDateRange: custom,
+                              )
+                            : custom;
+                        if (!mounted || (index == 4 && dates == null)) return;
+                        setState(() {
+                          range = index;
+                          custom = dates;
+                        });
+                      },
+                    ),
+                  ),
                 ],
-                selected: services.indexOf(active),
-                onSelected: (index) => setState(() {
-                  if (index < services.length) {
-                    service = services[index];
-                    bucketId = null;
-                  } else {
-                    bucket = bucket == QuotaBucket.session
-                        ? QuotaBucket.weekly
-                        : QuotaBucket.session;
-                  }
-                }),
               ),
-              if (selected != null)
-                Filters(
-                  options: buckets.map((item) => item.label).toList(),
-                  selected: buckets.indexOf(selected),
-                  onSelected: (index) =>
-                      setState(() => bucketId = buckets[index].bucketId),
-                ),
               if (selected != null && selected.remainingPercent == null)
                 Panel(child: SnapshotTile(selected, now))
               else
                 TrendPanel(
                   title: 'Remaining quota over time',
                   subtitle:
-                      '${active.short} · ${selected?.label ?? bucket.label} quota',
+                      '${state.accountTitle(active)} · ${selected?.label ?? bucket.label} quota',
                   readings: points,
                   showForecast: true,
                 ),
@@ -472,15 +530,26 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     Text(
-                      '% remaining per provider',
+                      '% remaining per account',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                    for (final item in services) ...[
+                    for (final item in accounts) ...[
                       const SizedBox(height: 12),
-                      Text(
-                        item.short,
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Row(
+                        children: [
+                          ProviderLogo(item.service, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              state.accountTitle(item),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 4),
                       QuotaMetric(
                         state
                                 .latest(item, QuotaBucket.session, now)
@@ -524,7 +593,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                             const SizedBox(height: 8),
                             Center(
                               child: Text(
-                                '${active.short} weekly',
+                                '${active.service.short} weekly',
                                 textAlign: TextAlign.center,
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
@@ -652,6 +721,8 @@ class SettingsPage extends ConsumerWidget {
     final state = ref.watch(trackerViewProvider);
     final tracker = ref.read(trackerProvider.notifier);
     final now = watchClock(ref);
+    final preview =
+        state.accounts.firstOrNull ?? (service: QuotaService.claude, id: null);
     return Column(
       children: [
         QuotaHeader(
@@ -681,17 +752,42 @@ class SettingsPage extends ConsumerWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    // The dashboard itself: its background, then a card.
                     Container(
-                      color: context.colors.surfaceContainerLow,
-                      padding: const EdgeInsets.all(12),
-                      child: QuotaMetric(
-                        'Anthropic Claude',
-                        state.latest(
-                          QuotaService.claude,
-                          QuotaBucket.session,
-                          now,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).scaffoldBackgroundColor,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: context.colors.outlineVariant,
                         ),
-                        now,
+                      ),
+                      child: Panel(
+                        padding: EdgeInsets.all(state.compact ? 12 : 16),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                ProviderLogo(preview.service),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    preview.service.label,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            QuotaMetric(
+                              'Session',
+                              state.latest(preview, QuotaBucket.session, now),
+                              now,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -793,22 +889,35 @@ class SettingsPage extends ConsumerWidget {
                     ),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Accounts on this phone'),
+                      title: const Text('Accounts'),
                       subtitle: Text(
-                        state.webAccounts.isEmpty
-                            ? 'Sign in to Claude or ChatGPT'
-                            : '${state.webAccounts.values.where((status) => status == 'connected').length} connected',
+                        state.connected
+                            ? '${state.web.accounts.length} signed in'
+                            : 'Sign in to Claude or ChatGPT',
                       ),
                       trailing: const Icon(Icons.account_circle_outlined),
                       onTap: () => context.go('/providers'),
                     ),
                     const Divider(),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Desktop companion'),
-                      subtitle: Text(integrationLabel(state.companion.status)),
-                      trailing: const Icon(Icons.sync),
-                      onTap: () => context.push('/companion'),
+                    _ChoiceTile(
+                      title: 'Background refresh',
+                      values: const {15, 30, 60, 240},
+                      current: state.backgroundMinutes,
+                      label: (value) => value < 60
+                          ? 'Every $value min'
+                          : 'Every ${value ~/ 60} h',
+                      onChanged: (value) => tracker.update(
+                        state.copyWith(backgroundMinutes: value),
+                      ),
+                    ),
+                    const Divider(),
+                    _ChoiceTile(
+                      title: 'Keep history',
+                      values: const {90, 180, 365, 730},
+                      current: state.retentionDays,
+                      label: (value) => '$value days',
+                      onChanged: (value) =>
+                          tracker.update(state.copyWith(retentionDays: value)),
                     ),
                     const Divider(),
                     SwitchListTile(
@@ -825,7 +934,7 @@ class SettingsPage extends ConsumerWidget {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Home-screen widgets'),
-                      subtitle: const Text('Small, medium and large'),
+                      subtitle: const Text('Strip, small, medium and large'),
                       trailing: const DesignIcon(
                         'widgets',
                         Icons.widgets_outlined,
@@ -845,7 +954,7 @@ class SettingsPage extends ConsumerWidget {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Android quota notifications'),
                       subtitle: const Text(
-                        'Use enabled quota rules and connection alerts',
+                        'Use enabled quota rules and sign-in alerts',
                       ),
                       value: state.pushNotifications,
                       onChanged: (value) async {
@@ -883,6 +992,39 @@ class SettingsPage extends ConsumerWidget {
       ],
     );
   }
+}
+
+class _ChoiceTile extends StatelessWidget {
+  const _ChoiceTile({
+    required this.title,
+    required this.values,
+    required this.current,
+    required this.label,
+    required this.onChanged,
+  });
+  final String title;
+  final Set<int> values;
+  final int current;
+  final String Function(int value) label;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(title),
+    subtitle: Text(label(current)),
+    trailing: const Icon(Icons.expand_more),
+    onTap: () async {
+      final options = {...values, current}.toList()..sort();
+      final index = await pickOption(
+        context,
+        title: title,
+        options: options.map(label).toList(),
+        selected: options.indexOf(current),
+      );
+      if (index != null) onChanged(options[index]);
+    },
+  );
 }
 
 class _Subpage extends StatelessWidget {
@@ -929,13 +1071,16 @@ class WidgetGalleryPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(trackerViewProvider);
     final now = watchClock(ref);
-    final readings = [
-      for (final service in state.launcherServices)
-        (service, state.latest(service, QuotaBucket.session, now)),
-    ];
-    final first = readings.firstOrNull ?? (QuotaService.claude, null);
-    final second = readings.skip(1).firstOrNull ?? (QuotaService.chatgpt, null);
-    final sample = state.sample;
+    final accounts = state.launcherAccounts;
+    final first =
+        accounts.firstOrNull ?? (service: QuotaService.claude, id: null);
+    String reset(QuotaAccount account) {
+      final time = state.latest(account, QuotaBucket.session, now)?.resetsAt;
+      return time == null ? 'No reset time' : countdown(time, now);
+    }
+
+    int? session(QuotaAccount account) =>
+        currentPercent(state.latest(account, QuotaBucket.session, now), now);
     Future<void> add(String size) async {
       if (!await pinWidget(size) && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -950,137 +1095,218 @@ class WidgetGalleryPage extends ConsumerWidget {
       'Widget Gallery',
       context.dark ? 'Dark Mode' : 'Light Mode',
       [
-        if (state.services.isNotEmpty)
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Widget providers',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                Text(
-                  'The first selected provider is used by the small and large widgets.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final item in state.services)
-                      FilterChip(
-                        label: Text(item.short),
-                        selected: state.launcherServices.contains(item),
-                        onSelected: (enabled) {
-                          final chosen = [...state.launcherServices];
-                          if (enabled) {
-                            chosen.add(item);
-                          } else {
-                            chosen.remove(item);
-                          }
-                          if (chosen.isNotEmpty) {
-                            ref
-                                .read(trackerProvider.notifier)
-                                .update(state.copyWith(widgetServices: chosen));
-                          }
-                        },
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Accounts on widgets',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Text(
+                'Add several small widgets to show one account on each, in this order.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final item in state.accounts)
+                    FilterChip(
+                      avatar: ProviderLogo(item.service, size: 18),
+                      label: Text(
+                        state.accountTitle(item),
+                        overflow: TextOverflow.ellipsis,
                       ),
-                  ],
-                ),
-              ],
-            ),
+                      showCheckmark: false,
+                      selected: accounts.contains(item),
+                      onSelected: (enabled) {
+                        final chosen = [
+                          for (final other in state.accounts)
+                            if (other == item
+                                ? enabled
+                                : accounts.contains(other))
+                              other.key,
+                        ];
+                        if (chosen.isNotEmpty) {
+                          ref
+                              .read(trackerProvider.notifier)
+                              .update(state.copyWith(widgetAccounts: chosen));
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ],
           ),
-        Row(
-          children: [
-            for (final item in [first, second]) ...[
-              if (item == second) const SizedBox(width: 12),
-              Expanded(
-                child: Panel(
-                  onTap: () => add('small'),
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        _WidgetPreview(
+          'Strip · 4×1',
+          onAdd: () => add('strip'),
+          child: Row(
+            children: [
+              for (final item in accounts.take(3))
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        item.$1.short,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      Center(
-                        child: QuotaRing(
-                          currentPercent(item.$2, now),
-                          size: 64,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Center(
+                      ProviderLogo(item.service, size: 20),
+                      const SizedBox(width: 6),
+                      Flexible(
                         child: Text(
-                          item.$2?.resetsAt == null
-                              ? 'Reset unavailable'
-                              : countdown(item.$2!.resetsAt!, now),
-                          textAlign: TextAlign.center,
+                          session(item) == null ? '—' : '${session(item)}%',
+                          maxLines: 1,
                           style: mono(
                             context,
-                            color: context.tone(Tone.reset).$1,
+                            size: 15,
+                            bold: true,
+                            color: context.tone(quotaTone(session(item))).$1,
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            ],
-          ],
-        ),
-        Text(
-          'Medium · Multi-Provider',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        Panel(
-          onTap: () => add('medium'),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('QuotaLens', style: Theme.of(context).textTheme.titleMedium),
-              for (final item in readings) ...[
-                const SizedBox(height: 8),
-                QuotaMetric(item.$1.short, item.$2, now),
-              ],
-              if (readings.isEmpty) const Text('No providers tracked.'),
             ],
           ),
         ),
-        Text(
-          'Large · Provider Overview & Trend',
-          style: Theme.of(context).textTheme.bodySmall,
+        _WidgetPreview(
+          'Small · 2×2',
+          onAdd: () => add('small'),
+          child: Center(
+            child: Column(
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ProviderLogo(first.service, size: 18),
+                    const SizedBox(width: 6),
+                    Text(
+                      first.service.short,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                QuotaRing(session(first), size: 72),
+                const SizedBox(height: 10),
+                Text(
+                  reset(first),
+                  style: mono(context, color: context.tone(Tone.reset).$1),
+                ),
+              ],
+            ),
+          ),
         ),
-        TrendPanel(
-          title: first.$1.label,
-          subtitle: 'Session quota',
-          readings: state
-              .history(now)
-              .where(
-                (reading) =>
-                    reading.service == first.$1 &&
-                    reading.bucket == QuotaBucket.session,
-              )
-              .toList(),
+        _WidgetPreview(
+          'Medium · 4×2',
+          onAdd: () => add('medium'),
+          child: Column(
+            children: [
+              for (final item in accounts.take(3)) ...[
+                if (item != accounts.first) const SizedBox(height: 10),
+                Row(
+                  children: [
+                    ProviderLogo(item.service, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: QuotaMetric(
+                        state.accountTitle(item),
+                        state.latest(item, QuotaBucket.session, now),
+                        now,
+                        compact: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final size in ['Small', 'Medium', 'Large'])
-              OutlinedButton(
-                onPressed: () => add(size.toLowerCase()),
-                child: Text('Add $size'),
+        _WidgetPreview(
+          'Large · 4×4',
+          onAdd: () => add('large'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final item in accounts.take(4)) ...[
+                if (item != accounts.first) const SizedBox(height: 12),
+                Row(
+                  children: [
+                    ProviderLogo(item.service, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        state.accountTitle(item),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      reset(item),
+                      style: mono(context, color: context.tone(Tone.reset).$1),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    for (final bucket in QuotaBucket.values) ...[
+                      if (bucket == QuotaBucket.weekly)
+                        const SizedBox(width: 12),
+                      Expanded(
+                        child: QuotaMetric(
+                          bucket.label,
+                          state.latest(item, bucket, now),
+                          now,
+                          compact: true,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                'Shows a session trend when there is room.',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-          ],
+            ],
+          ),
         ),
       ],
-      sample: sample,
+      sample: state.sample,
     );
   }
+}
+
+class _WidgetPreview extends StatelessWidget {
+  const _WidgetPreview(this.title, {required this.child, required this.onAdd});
+  final String title;
+  final Widget child;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(title, style: Theme.of(context).textTheme.bodySmall),
+          ),
+          TextButton(
+            style: flushButton,
+            onPressed: onAdd,
+            child: const Text('Add to home'),
+          ),
+        ],
+      ),
+      Panel(onTap: onAdd, child: child),
+    ],
+  );
 }
 
 class ActivityPage extends ConsumerStatefulWidget {
@@ -1113,7 +1339,7 @@ class _ActivityPageState extends ConsumerState<ActivityPage> {
     final elapsed = {
       for (final reading in history)
         if (reading.resetsAt?.isBefore(now) == true)
-          (reading.service, reading.bucket, reading.resetsAt),
+          (reading.account, reading.bucket, reading.resetsAt),
     };
     return _Subpage(
       'Activity',
@@ -1195,7 +1421,9 @@ class _ActivityPageState extends ConsumerState<ActivityPage> {
                           .$1,
                     ),
                     title: Text(
-                      '${reading.service.short} · ${reading.bucket.label}',
+                      '${state.accountTitle(reading.account)} · ${reading.bucket.label}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
                       filter == 2
@@ -1234,25 +1462,25 @@ class AlertsPage extends ConsumerWidget {
     final tracker = ref.read(trackerProvider.notifier);
     final now = watchClock(ref);
     final events = <(QuotaReading, QuotaRule, DateTime, Tone)>[];
-    final companionEvents = state.sample
+    final accountEvents = state.sample
         ? const <QuotaNotice>[]
-        : quotaNotices(state.companion.readings, state.rules, now)
+        : quotaNotices(state.web.readings, state.rules, now)
               .where(
                 (event) =>
                     event.time == null ||
                     state.alertsClearedAt?.isBefore(event.time!) != false,
               )
               .toList();
-    for (final service in state.services) {
-      if (!state.sample && state.activeAccount(service) != null) continue;
+    for (final account in state.accounts) {
+      if (account.id != null) continue;
       for (final bucket in QuotaBucket.values) {
-        final reading = state.latest(service, bucket, now);
+        final reading = state.latest(account, bucket, now);
         if (reading == null) continue;
         final reset = reading.resetsAt;
         for (final rule in state.rules.where(
           (rule) =>
               rule.enabled &&
-              rule.appliesTo(service.name, 'local:manual', bucket.name),
+              rule.appliesTo(account.service.name, 'local:manual', bucket.name),
         )) {
           final time = rule.id == 'reset'
               ? reset
@@ -1319,9 +1547,17 @@ class AlertsPage extends ConsumerWidget {
                         _ => '≤ ${rule.threshold}% remaining',
                       },
                       if (rule.providerId != null)
-                        quotaProviders[rule.providerId]?.name ??
+                        QuotaService.values
+                                .where((item) => item.name == rule.providerId)
+                                .firstOrNull
+                                ?.short ??
                             rule.providerId!,
-                      if (rule.accountId != null) rule.accountId!,
+                      if (rule.accountId != null)
+                        state.web
+                                .latest('${rule.providerId}/${rule.accountId}')
+                                .firstOrNull
+                                ?.accountLabel ??
+                            rule.accountId!,
                       if (rule.bucketId != null) rule.bucketId!,
                     ].join(' · '),
                     style: mono(context),
@@ -1347,21 +1583,21 @@ class AlertsPage extends ConsumerWidget {
             ),
             TextButton(
               style: flushButton,
-              onPressed: events.isEmpty && companionEvents.isEmpty
+              onPressed: events.isEmpty && accountEvents.isEmpty
                   ? null
                   : () => tracker.update(state.copyWith(alertsClearedAt: now)),
               child: const Text('Clear all'),
             ),
           ],
         ),
-        if (events.isEmpty && companionEvents.isEmpty)
+        if (events.isEmpty && accountEvents.isEmpty)
           const Panel(child: Text('No recent alerts.')),
-        if (companionEvents.isNotEmpty)
+        if (accountEvents.isNotEmpty)
           Panel(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final (index, event) in companionEvents.indexed) ...[
+                for (final (index, event) in accountEvents.indexed) ...[
                   if (index > 0) const Divider(),
                   ListTile(
                     title: Text(event.title),
@@ -1416,10 +1652,10 @@ class AlertsPage extends ConsumerWidget {
   ) async {
     final scope = [
       (null, null, null, 'All quotas'),
-      for (final provider in quotaProviders.values)
-        (provider.id, null, null, provider.name),
+      for (final service in QuotaService.values)
+        (service.name, null, null, service.label),
       for (final entry
-          in state.companion
+          in state.web
               .latest()
               .map(
                 (item) => (
@@ -1430,7 +1666,7 @@ class AlertsPage extends ConsumerWidget {
               )
               .toSet())
         (entry.$1, entry.$2, null, '${entry.$3} · All account quotas'),
-      for (final item in state.companion.latest())
+      for (final item in state.web.latest())
         (
           item.providerId,
           item.accountId,
