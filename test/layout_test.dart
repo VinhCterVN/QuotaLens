@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:quotalens/design.dart';
 import 'package:quotalens/main.dart';
+import 'package:quotalens/provider_pages.dart';
 import 'package:quotalens/quota.dart';
 import 'package:quotalens/sync/model.dart';
 import 'package:quotalens/sync/web.dart';
@@ -35,13 +36,30 @@ class _SignedIn extends WebUsageController {
   }
 }
 
+Future<void> _showEveryChart(WidgetTester tester, GoRouter router) async {
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(Scaffold).first),
+  );
+  for (final chart in OverviewChart.values) {
+    final state = container.read(trackerProvider);
+    await container
+        .read(trackerProvider.notifier)
+        .update(state.copyWith(overviewChart: chart));
+    for (final path in ['/overview', '/settings']) {
+      router.go(path);
+      await tester.pumpAndSettle();
+      expect(find.byType(QuotaChart), findsWidgets);
+    }
+  }
+}
+
 // Any RenderFlex overflow fails these tests automatically.
 void main() {
   setUpAll(() async {
     // The default test font is far wider than the real ones.
     for (final (family, files) in [
       ('Inter', ['Inter-400', 'Inter-500', 'Inter-600']),
-      ('Manrope', ['Manrope-600']),
+      ('Manrope', ['Manrope-600', 'Manrope-700', 'Manrope-800']),
       ('JetBrains Mono', ['JetBrainsMono-500', 'JetBrainsMono-600']),
     ]) {
       final loader = FontLoader(family);
@@ -92,6 +110,7 @@ void main() {
         router.go(path);
         await tester.pumpAndSettle();
       }
+      await _showEveryChart(tester, router);
       router.go('/providers');
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Record').first);
@@ -151,6 +170,9 @@ void main() {
         router.go(path);
         await tester.pumpAndSettle();
       }
+      await _showEveryChart(tester, router);
+      router.go('/analytics');
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(PickerPill).first);
       await tester.pumpAndSettle();
       // Sheets cover the tab bar.

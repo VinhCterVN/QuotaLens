@@ -126,7 +126,7 @@ colors:
 
 QuotaLens pairs three specialized Google Fonts to separate editorial clarity, interface legibility, and technical precision:
 
-- **Display & Headings (`Manrope`):** Clean geometric proportions with subtle warmth. Weights are restrained (500–600) to avoid heavy, oversized headings.
+- **Display & Headings (`Manrope`):** Clean geometric proportions with subtle warmth. Weights are restrained (500–600) to avoid heavy, oversized headings. Page titles are the exception: 800 by default, or 600–800 in Settings.
 - **Body & Interface Labels (`Inter`):** High x-height and crisp legibility for dense provider cards, filter chips, and navigation labels.
 - **Numerals & Technical Data (`JetBrains Mono`):** Used for all percentages, countdown timers, token counts, timestamps, and quota ratios, always paired with `tabular-nums` so live updates never jitter.
 

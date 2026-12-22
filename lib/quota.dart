@@ -136,6 +136,20 @@ const defaultRules = [
   QuotaRule('stale', 'Stale readings', 0, true),
 ];
 
+/// How the overview draws each account's session and weekly quota.
+enum OverviewChart {
+  bars('Bars'),
+  rings('Progress rings'),
+  pie('Pie charts'),
+  line('Line chart');
+
+  const OverviewChart(this.label);
+  final String label;
+}
+
+String chartLineKey(QuotaAccount account, QuotaBucket bucket) =>
+    '${account.key}:${bucket.name}';
+
 class TrackerState {
   const TrackerState({
     this.onboarded = false,
@@ -145,6 +159,9 @@ class TrackerState {
     this.widgetTheme = ThemeMode.system,
     this.accent = 0,
     this.compact = false,
+    this.overviewChart = OverviewChart.bars,
+    this.titleWeight = 800,
+    this.flippedLines = const [],
     this.services = QuotaService.values,
     this.readings = const [],
     this.rules = defaultRules,
@@ -165,6 +182,14 @@ class TrackerState {
   final ThemeMode widgetTheme;
   final int accent;
   final bool compact;
+  final OverviewChart overviewChart;
+
+  /// Font weight of page titles: 600, 700 or 800.
+  final int titleWeight;
+
+  /// Combined chart lines switched away from their default, which is session
+  /// on and weekly off, so accounts added later still show up.
+  final List<String> flippedLines;
   final List<QuotaService> services;
   final List<QuotaReading> readings;
   final List<QuotaRule> rules;
@@ -184,6 +209,9 @@ class TrackerState {
     ThemeMode? widgetTheme,
     int? accent,
     bool? compact,
+    OverviewChart? overviewChart,
+    int? titleWeight,
+    List<String>? flippedLines,
     List<QuotaService>? services,
     List<QuotaReading>? readings,
     List<QuotaRule>? rules,
@@ -201,6 +229,9 @@ class TrackerState {
     widgetTheme: widgetTheme ?? this.widgetTheme,
     accent: accent ?? this.accent,
     compact: compact ?? this.compact,
+    overviewChart: overviewChart ?? this.overviewChart,
+    titleWeight: titleWeight ?? this.titleWeight,
+    flippedLines: flippedLines ?? this.flippedLines,
     services: services ?? this.services,
     readings: readings ?? this.readings,
     rules: rules ?? this.rules,
@@ -226,6 +257,10 @@ class TrackerState {
   List<QuotaAccount> get accounts => [
     for (final service in services) ...accountsFor(service),
   ];
+
+  bool showsLine(QuotaAccount account, QuotaBucket bucket) =>
+      (bucket == QuotaBucket.session) !=
+      flippedLines.contains(chartLineKey(account, bucket));
 
   List<QuotaAccount> get launcherAccounts {
     final chosen = accounts
@@ -366,6 +401,9 @@ class TrackerState {
     'widgetTheme': widgetTheme.name,
     'accent': accent,
     'compact': compact,
+    'overviewChart': overviewChart.name,
+    'titleWeight': titleWeight,
+    'flippedLines': flippedLines,
     'services': services.map((service) => service.name).toList(),
     if (includeReadings)
       'readings': readings.map((reading) => reading.toJson()).toList(),
@@ -389,6 +427,11 @@ class TrackerState {
       ),
       accent: (json['accent'] as int? ?? 0).clamp(0, 2),
       compact: json['compact'] == true,
+      overviewChart: OverviewChart.values.byName(
+        json['overviewChart'] as String? ?? 'bars',
+      ),
+      titleWeight: (json['titleWeight'] as int? ?? 800).clamp(600, 800),
+      flippedLines: (json['flippedLines'] as List?)?.cast<String>() ?? const [],
       services:
           (json['services'] as List?)
               ?.cast<String>()

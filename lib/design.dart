@@ -2,6 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 const accents = [Color(0xffd97757), Color(0xff006b5f), Color(0xff1d619d)];
+// Checked for colour-blind separation in this order; append, never reorder.
+const _series = [
+  (Color(0xfff47230), Color(0xffe76624)),
+  (Color(0xff257de0), Color(0xff338ced)),
+  (Color(0xff00b894), Color(0xff00a888)),
+  (Color(0xfff2a600), Color(0xffd28e05)),
+  (Color(0xffee7fac), Color(0xffe24d8b)),
+  (Color(0xff008a17), Color(0xff0aac23)),
+  (Color(0xff6a4ce2), Color(0xff9887ef)),
+  (Color(0xffec4647), Color(0xffeb6263)),
+];
 const motionCurve = Cubic(.2, 0, 0, 1);
 const motionDuration = Duration(milliseconds: 280);
 
@@ -17,6 +28,14 @@ Tone quotaTone(int? remaining) => switch (remaining) {
 extension Palette on BuildContext {
   ColorScheme get colors => Theme.of(this).colorScheme;
   bool get dark => Theme.of(this).brightness == Brightness.dark;
+
+  /// Chart colour of an account.
+  // shortcut: accounts after the eighth share grey, add small charts if anyone tracks that many.
+  Color series(int slot) => slot >= _series.length
+      ? colors.onSurfaceVariant
+      : dark
+      ? _series[slot].$2
+      : _series[slot].$1;
 
   (Color, Color) tone(Tone tone) => switch ((dark, tone)) {
     (false, Tone.healthy) => (const Color(0xff1f6e4e), const Color(0xffe3f3ec)),
@@ -38,7 +57,11 @@ extension Palette on BuildContext {
   };
 }
 
-ThemeData quotaTheme(Brightness brightness, int accent) {
+ThemeData quotaTheme(
+  Brightness brightness,
+  int accent, [
+  int titleWeight = 800,
+]) {
   final dark = brightness == Brightness.dark;
   final brand = accents[accent];
   final primary = switch ((dark, accent)) {
@@ -111,6 +134,12 @@ ThemeData quotaTheme(Brightness brightness, int accent) {
     textTheme: base.textTheme.copyWith(
       headlineLarge: heading.copyWith(fontSize: 28, height: 1.21),
       headlineMedium: heading.copyWith(fontSize: 24, height: 1.25),
+      // Page titles only; their weight is a setting.
+      headlineSmall: heading.copyWith(
+        fontSize: 18,
+        height: 1.33,
+        fontWeight: FontWeight.values[titleWeight ~/ 100 - 1],
+      ),
       titleLarge: heading.copyWith(fontSize: 18, height: 1.33),
       titleMedium: TextStyle(
         fontFamily: 'Inter',
@@ -358,7 +387,7 @@ class QuotaHeader extends StatelessWidget {
                 spacing: 5,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(title, style: Theme.of(context).textTheme.titleLarge),
+                  Text(title, style: Theme.of(context).textTheme.headlineSmall),
                   if (sample) const Badge('Sample Data'),
                 ],
               ),
@@ -460,11 +489,13 @@ class Meter extends StatelessWidget {
     this.height = 8,
     this.ring = false,
     this.color,
+    this.cap = StrokeCap.round,
   });
   final int? percent;
   final double height;
   final bool ring;
   final Color? color;
+  final StrokeCap cap;
 
   @override
   Widget build(BuildContext context) {
@@ -483,7 +514,7 @@ class Meter extends StatelessWidget {
                 color: foreground,
                 backgroundColor: background,
                 strokeWidth: height,
-                strokeCap: StrokeCap.round,
+                strokeCap: cap,
               )
             : LinearProgressIndicator(
                 value: value,
@@ -540,6 +571,23 @@ class QuotaRing extends StatelessWidget {
           ),
         ),
       ],
+    ),
+  );
+}
+
+/// The remaining share as a filled slice.
+class QuotaPie extends StatelessWidget {
+  const QuotaPie(this.percent, {super.key, this.size = 72});
+  final int? percent;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    // A ring as thick as its radius leaves no hole.
+    child: Padding(
+      padding: EdgeInsets.all(size / 4),
+      child: Meter(percent, height: size / 2, ring: true, cap: StrokeCap.butt),
     ),
   );
 }

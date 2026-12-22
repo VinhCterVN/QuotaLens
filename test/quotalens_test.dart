@@ -6,6 +6,7 @@ import 'package:quotalens/main.dart';
 import 'package:quotalens/provider_pages.dart';
 import 'package:quotalens/quota.dart';
 import 'package:quotalens/secondary_pages.dart';
+import 'package:quotalens/trend.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -121,6 +122,83 @@ void main() {
     expect(find.text('Low Quota'), findsNWidgets(3));
     expect(find.text('Session · 60% left'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('combined chart lines can be switched and stay switched', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 2000);
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final prefs = await preferences(
+      const TrackerState(onboarded: true, sample: true),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+        child: const MainApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analytics').last);
+    await tester.pumpAndSettle();
+    List<ChartLine> lines() =>
+        tester.widget<LineChart>(find.byType(LineChart)).lines;
+    expect(lines().map((line) => line.dashed), [false, false, false]);
+    final claude = lines().first.color;
+    final chatgpt = lines()[1].color;
+
+    await tester.tap(find.bySemanticsLabel(RegExp('^Claude Session line')));
+    await tester.tap(find.bySemanticsLabel(RegExp('^Claude Weekly line')));
+    await tester.pumpAndSettle();
+    expect(lines().map((line) => line.dashed), [true, false, false]);
+    expect([lines().first.color, lines()[1].color], [claude, chatgpt]);
+    expect(
+      TrackerState.decode(prefs.getString(Tracker.storageKey)).flippedLines,
+      ['claude/manual:session', 'claude/manual:weekly'],
+    );
+
+    // Holding the left edge shows the oldest reading instead of the current one.
+    final values = find.descendant(
+      of: find.bySemanticsLabel(RegExp('^Claude Session line')),
+      matching: find.byType(Text),
+    );
+    final current = tester.widget<Text>(values).data;
+    final plot = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(LineChart),
+            matching: find.byType(Listener),
+          )
+          .first,
+    );
+    final touch = await tester.startGesture(
+      plot.centerLeft + const Offset(1, 0),
+    );
+    await tester.pump();
+    expect(tester.widget<Text>(values).data, '96%');
+    await touch.up();
+    await tester.pump();
+    expect(tester.widget<Text>(values).data, current);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('display choices survive a restart and old data gets defaults', () {
+    const chosen = TrackerState(
+      overviewChart: OverviewChart.pie,
+      titleWeight: 700,
+    );
+    final restored = TrackerState.decode(chosen.encode());
+    expect(restored.overviewChart, OverviewChart.pie);
+    expect(restored.titleWeight, 700);
+    final old = TrackerState.decode('{"onboarded":true}');
+    expect((old.overviewChart, old.titleWeight), (OverviewChart.bars, 800));
+    expect(
+      quotaTheme(Brightness.light, 0, 700).textTheme.headlineSmall?.fontWeight,
+      FontWeight.w700,
+    );
   });
 
   test('zero remains valid until the reset window ends', () {

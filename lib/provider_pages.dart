@@ -633,27 +633,8 @@ class _ProviderCard extends StatelessWidget {
           const SizedBox(height: 16),
           if (amountOnly != null)
             SnapshotTile(amountOnly, now)
-          else if (expanded) ...[
-            QuotaMetric(session?.displayLabel ?? 'Session usage', session, now),
-            const SizedBox(height: 10),
-            QuotaMetric('Weekly allowance', weekly, now),
-          ] else
-            Row(
-              children: [
-                Expanded(
-                  child: QuotaMetric(
-                    session?.displayLabel ?? 'Session',
-                    session,
-                    now,
-                    compact: true,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: QuotaMetric('Weekly', weekly, now, compact: true),
-                ),
-              ],
-            ),
+          else
+            QuotaChart(account, state, now, expanded: expanded),
           const SizedBox(height: 12),
           const Divider(),
           Row(
@@ -766,6 +747,114 @@ class QuotaMetric extends StatelessWidget {
         _WindowRow(label, percent, compact: compact),
         const SizedBox(height: 5),
         Meter(percent),
+      ],
+    );
+  }
+}
+
+/// An account's session and weekly quota, drawn the way Settings asks for.
+class QuotaChart extends StatelessWidget {
+  const QuotaChart(
+    this.account,
+    this.state,
+    this.now, {
+    super.key,
+    this.expanded = false,
+  });
+  final QuotaAccount account;
+  final TrackerState state;
+  final DateTime now;
+
+  /// Bars get a full row each.
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = state.latest(account, QuotaBucket.session, now);
+    final weekly = state.latest(account, QuotaBucket.weekly, now);
+    final style = state.overviewChart;
+    if (style == OverviewChart.bars && expanded) {
+      return Column(
+        children: [
+          QuotaMetric(session?.displayLabel ?? 'Session usage', session, now),
+          const SizedBox(height: 10),
+          QuotaMetric('Weekly allowance', weekly, now),
+        ],
+      );
+    }
+    final cells = [
+      (session?.displayLabel ?? 'Session', session),
+      ('Weekly', weekly),
+    ];
+    Widget cell(String label, QuotaReading? reading) {
+      final percent = currentPercent(reading, now);
+      final caption = _WindowRow(label, percent, compact: true);
+      return switch (style) {
+        OverviewChart.bars => QuotaMetric(label, reading, now, compact: true),
+        OverviewChart.rings => Column(
+          children: [
+            QuotaRing(percent, size: 80),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        OverviewChart.pie => Column(
+          children: [QuotaPie(percent), const SizedBox(height: 8), caption],
+        ),
+        OverviewChart.line => Row(
+          children: [
+            LineSwatch(
+              context.colors.primary,
+              dashed: reading?.bucket == QuotaBucket.weekly,
+            ),
+            const SizedBox(width: 6),
+            Expanded(child: caption),
+          ],
+        ),
+      };
+    }
+
+    final row = Row(
+      children: [
+        Expanded(child: cell(cells[0].$1, cells[0].$2)),
+        const SizedBox(width: 12),
+        Expanded(child: cell(cells[1].$1, cells[1].$2)),
+      ],
+    );
+    if (style != OverviewChart.line) return row;
+    final start = now.subtract(const Duration(days: 1));
+    final readings = chartReadings(
+      state.accountHistory(account, now),
+      start,
+      now,
+    );
+    return Column(
+      children: [
+        LineChart(
+          lines: [
+            for (final bucket in QuotaBucket.values)
+              ChartLine(
+                [
+                  for (final item in readings)
+                    if (item.bucket == bucket) item,
+                ],
+                context.colors.primary,
+                dashed: bucket == QuotaBucket.weekly,
+              ),
+          ],
+          from: chartStart(readings, start, now),
+          to: now,
+          now: now,
+          height: 72,
+          empty: 'No readings in the last 24 hours.',
+        ),
+        const SizedBox(height: 8),
+        row,
       ],
     );
   }

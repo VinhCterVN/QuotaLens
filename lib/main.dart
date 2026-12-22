@@ -224,8 +224,8 @@ class _MainAppState extends ConsumerState<MainApp> {
     return MaterialApp.router(
       title: 'QuotaLens',
       debugShowCheckedModeBanner: false,
-      theme: quotaTheme(Brightness.light, state.accent),
-      darkTheme: quotaTheme(Brightness.dark, state.accent),
+      theme: quotaTheme(Brightness.light, state.accent, state.titleWeight),
+      darkTheme: quotaTheme(Brightness.dark, state.accent, state.titleWeight),
       themeMode: state.theme,
       routerConfig: router,
     );

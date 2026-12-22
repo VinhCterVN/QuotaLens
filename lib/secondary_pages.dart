@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'accounts.dart';
+import 'combined_chart.dart';
 import 'design.dart';
 import 'platform.dart';
 import 'provider_pages.dart';
@@ -521,6 +522,22 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                   readings: points,
                   showForecast: true,
                 ),
+              CombinedChart(
+                state: state,
+                accounts: accounts,
+                now: now,
+                start: start,
+                end: end,
+                onToggle: (line) {
+                  // Read now, so two quick taps both count.
+                  final current = ref.read(trackerProvider);
+                  final flipped = [...current.flippedLines];
+                  if (!flipped.remove(line)) flipped.add(line);
+                  ref
+                      .read(trackerProvider.notifier)
+                      .update(current.copyWith(flippedLines: flipped));
+                },
+              ),
               Panel(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -781,11 +798,7 @@ class SettingsPage extends ConsumerWidget {
                               ],
                             ),
                             const SizedBox(height: 10),
-                            QuotaMetric(
-                              'Session',
-                              state.latest(preview, QuotaBucket.session, now),
-                              now,
-                            ),
+                            QuotaChart(preview, state, now),
                           ],
                         ),
                       ),
@@ -862,6 +875,33 @@ class SettingsPage extends ConsumerWidget {
                             ),
                           ),
                       ],
+                    ),
+                    const Divider(),
+                    _ChoiceTile(
+                      title: 'Overview chart',
+                      values: {
+                        for (final item in OverviewChart.values) item.index,
+                      },
+                      current: state.overviewChart.index,
+                      label: (value) => OverviewChart.values[value].label,
+                      onChanged: (value) => tracker.update(
+                        state.copyWith(
+                          overviewChart: OverviewChart.values[value],
+                        ),
+                      ),
+                    ),
+                    const Divider(),
+                    _ChoiceTile(
+                      title: 'Page title weight',
+                      values: const {600, 700, 800},
+                      current: state.titleWeight,
+                      label: (value) => switch (value) {
+                        600 => 'Semi-bold',
+                        700 => 'Bold',
+                        _ => 'Extra bold',
+                      },
+                      onChanged: (value) =>
+                          tracker.update(state.copyWith(titleWeight: value)),
                     ),
                     const Divider(),
                     SwitchListTile(
