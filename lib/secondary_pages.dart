@@ -560,7 +560,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                   subtitle:
                       '${state.accountTitle(active)} · ${selected?.label ?? bucket.label} quota',
                   readings: points,
-                  showForecast: true,
+                  showForecast: state.showForecast,
                 ),
               combined(
                 state,
@@ -965,6 +965,17 @@ class SettingsPage extends ConsumerWidget {
                       },
                       onChanged: (value) =>
                           tracker.update(state.copyWith(titleWeight: value)),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Depletion estimate'),
+                      subtitle: const Text(
+                        'Show when a line chart is heading for 0%',
+                      ),
+                      value: state.showForecast,
+                      onChanged: (value) =>
+                          tracker.update(state.copyWith(showForecast: value)),
                     ),
                     const Divider(),
                     SwitchListTile(

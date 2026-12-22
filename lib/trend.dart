@@ -6,6 +6,26 @@ import 'package:flutter/material.dart';
 import 'design.dart';
 import 'quota.dart';
 
+/// When the drop since the last reset would reach 0%, from [sorted] readings
+/// (oldest first). Null when quota is not falling or the estimate is unusable.
+DateTime? estimateEmpty(List<QuotaReading> sorted, DateTime now) {
+  final latest = sorted.lastOrNull;
+  if (latest == null || latest.remaining <= 0 || latest.expiredAt(now)) {
+    return null;
+  }
+  var first = sorted.length - 1;
+  while (first > 0 &&
+      sorted[first - 1].remaining >= sorted[first].remaining &&
+      !_resetBetween(sorted[first - 1], sorted[first])) {
+    first--;
+  }
+  final drop = sorted[first].remaining - latest.remaining;
+  if (drop <= 0) return null;
+  final span = latest.recordedAt.difference(sorted[first].recordedAt);
+  final empty = latest.recordedAt.add(span * (latest.remaining / drop));
+  return empty.isAfter(now) ? empty : null;
+}
+
 class TrendPanel extends StatelessWidget {
   const TrendPanel({
     super.key,
@@ -28,25 +48,16 @@ class TrendPanel extends StatelessWidget {
     final sorted = [...readings]
       ..sort((a, b) => a.recordedAt.compareTo(b.recordedAt));
     final latest = sorted.lastOrNull;
-    final previous = sorted.length > 1 ? sorted[sorted.length - 2] : null;
+    final now = DateTime.now();
+    final empty = showForecast ? estimateEmpty(sorted, now) : null;
     Duration? forecast;
-    if (showForecast &&
-        latest != null &&
-        previous != null &&
-        latest.remaining > 0 &&
-        latest.remaining < previous.remaining &&
-        latest.recordedAt.isAfter(previous.recordedAt) &&
-        (latest.resetsAt == null || latest.resetsAt!.isAfter(DateTime.now()))) {
-      final span = latest.recordedAt.difference(previous.recordedAt);
-      final estimate =
-          (span.inSeconds *
-                  latest.remaining /
-                  (previous.remaining - latest.remaining))
-              .round();
-      final duration = Duration(seconds: estimate);
-      if (duration <= const Duration(days: 7) &&
-          latest.resetsAt?.isBefore(latest.recordedAt.add(duration)) != true) {
-        forecast = duration;
+    String? estimate;
+    if (empty != null) {
+      if (latest!.resetsAt?.isAfter(empty) == false) {
+        estimate = 'Resets before 0%';
+      } else if (empty.difference(now) <= const Duration(days: 7)) {
+        forecast = empty.difference(latest.recordedAt);
+        estimate = 'Est. 0% in ${countdown(empty, now)}';
       }
     }
     return ChartPanel(
@@ -80,7 +91,7 @@ class TrendPanel extends StatelessWidget {
                     zoom: zoom,
                     child: Semantics(
                       label:
-                          'Quota history, ${sorted.length} readings. Last reading ${latest.remaining} percent.',
+                          'Quota history, ${sorted.length} readings. Last reading ${latest.remaining} percent.${estimate == null ? '' : ' $estimate.'}',
                       child: CustomPaint(
                         size: Size.infinite,
                         painter: _TrendPainter(
@@ -101,8 +112,9 @@ class TrendPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(
+                    Flexible(
                       child: Text.rich(
                         TextSpan(
                           children: [
@@ -125,11 +137,16 @@ class TrendPanel extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
-                    if (forecast != null)
-                      Text(
-                        'Est. 0% in ${forecast.inMinutes}m',
-                        style: mono(context),
+                    if (estimate != null) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          estimate,
+                          textAlign: TextAlign.end,
+                          style: mono(context),
+                        ),
                       ),
+                    ],
                   ],
                 ),
               ],
@@ -496,6 +513,14 @@ Offset _place(Rect view, Size size, double time, num percent) => Offset(
 void _clipPlot(Canvas canvas, Size size) =>
     canvas.clipRect((Offset.zero & size).inflate(4));
 
+void _drawDashed(Canvas canvas, Path path, Paint stroke) {
+  for (final metric in path.computeMetrics()) {
+    for (var at = 0.0; at < metric.length; at += 8) {
+      canvas.drawPath(metric.extractPath(at, at + 5), stroke);
+    }
+  }
+}
+
 class _TrendPainter extends CustomPainter {
   const _TrendPainter(
     this.points,
@@ -560,13 +585,33 @@ class _TrendPainter extends CustomPainter {
     canvas.drawCircle(last, 3, stroke);
     if (forecast != null) {
       final end = _place(view, size, 1, 0);
-      for (var i = 0; i < 10; i += 2) {
-        canvas.drawLine(
-          Offset.lerp(last, end, i / 10)!,
-          Offset.lerp(last, end, (i + 1) / 10)!,
-          stroke,
-        );
-      }
+      canvas.drawPath(
+        Path()
+          ..moveTo(last.dx, end.dy)
+          ..lineTo(last.dx, last.dy)
+          ..lineTo(end.dx, end.dy)
+          ..close(),
+        Paint()..color = accent.withValues(alpha: .06),
+      );
+      // A wide pale line under thin dashes looks like glass.
+      canvas.drawLine(
+        last,
+        end,
+        Paint()
+          ..color = accent.withValues(alpha: .12)
+          ..strokeWidth = 6
+          ..strokeCap = StrokeCap.round,
+      );
+      _drawDashed(
+        canvas,
+        Path()
+          ..moveTo(last.dx, last.dy)
+          ..lineTo(end.dx, end.dy),
+        Paint()
+          ..color = accent.withValues(alpha: .5)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
     }
   }
 
@@ -776,11 +821,7 @@ class _LinesPainter extends CustomPainter {
         ..strokeWidth = 2
         ..strokeJoin = StrokeJoin.round;
       if (line.dashed) {
-        for (final metric in path.computeMetrics()) {
-          for (var at = 0.0; at < metric.length; at += 8) {
-            canvas.drawPath(metric.extractPath(at, at + 5), stroke);
-          }
-        }
+        _drawDashed(canvas, path, stroke);
       } else {
         canvas.drawPath(path, stroke);
       }

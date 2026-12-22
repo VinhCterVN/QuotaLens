@@ -1334,7 +1334,7 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
                     .accountHistory(account, now)
                     .where((reading) => reading.bucket == QuotaBucket.session)
                     .toList(),
-                showForecast: true,
+                showForecast: state.showForecast,
               ),
               if (!state.sample) AccountPanel(account),
               if (account.id == null)

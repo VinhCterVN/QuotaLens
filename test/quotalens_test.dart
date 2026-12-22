@@ -282,20 +282,79 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  group('depletion estimate', () {
+    final now = DateTime.now();
+    // Readings an hour apart, the last one now.
+    List<QuotaReading> falling(List<int> values, {Duration? reset}) => [
+      for (final (index, value) in values.indexed)
+        QuotaReading(
+          QuotaService.claude,
+          QuotaBucket.session,
+          value,
+          now.subtract(Duration(hours: values.length - 1 - index)),
+          reset == null ? null : now.add(reset),
+        ),
+    ];
+
+    test('follows the whole drop since the last reset', () {
+      expect(
+        estimateEmpty(falling([20, 80, 60, 40, 40]), now),
+        now.add(const Duration(hours: 3)),
+      );
+      expect(estimateEmpty(falling([40, 40]), now), isNull);
+      expect(estimateEmpty(falling([40, 90]), now), isNull);
+      expect(estimateEmpty(falling([40, 0]), now), isNull);
+      expect(estimateEmpty(falling([40]), now), isNull);
+      expect(estimateEmpty([], now), isNull);
+      expect(
+        estimateEmpty(falling([60, 40], reset: Duration.zero), now),
+        isNull,
+      );
+      expect(
+        estimateEmpty(falling([60, 40]), now.add(const Duration(days: 1))),
+        isNull,
+      );
+    });
+
+    testWidgets('shows beside the last reading and can be off', (tester) async {
+      Future<void> show(Duration reset, {bool on = true}) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrendPanel(
+              title: 'Quota',
+              subtitle: 'Session',
+              readings: falling([80, 40], reset: reset),
+              showForecast: on,
+            ),
+          ),
+        ),
+      );
+      await show(const Duration(hours: 4));
+      expect(find.textContaining('Est. 0% in'), findsOneWidget);
+      await show(const Duration(minutes: 30));
+      expect(find.text('Resets before 0%'), findsOneWidget);
+      await show(const Duration(hours: 4), on: false);
+      expect(find.textContaining('0% in'), findsNothing);
+    });
+  });
+
   test('display choices survive a restart and old data gets defaults', () {
     const chosen = TrackerState(
       overviewChart: OverviewChart.doubleRing,
       sessionColor: 6,
       weeklyColor: 2,
       titleWeight: 700,
+      showForecast: false,
     );
     final restored = TrackerState.decode(chosen.encode());
     expect(restored.overviewChart, OverviewChart.doubleRing);
     expect((restored.sessionColor, restored.weeklyColor), (6, 2));
     expect(restored.titleWeight, 700);
+    expect(restored.showForecast, isFalse);
     final old = TrackerState.decode('{"onboarded":true}');
     expect((old.overviewChart, old.titleWeight), (OverviewChart.bars, 800));
     expect((old.sessionColor, old.weeklyColor), (0, 1));
+    expect(old.showForecast, isTrue);
     expect(
       quotaTheme(Brightness.light, 0, 700).textTheme.headlineSmall?.fontWeight,
       FontWeight.w700,

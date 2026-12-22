@@ -164,6 +164,7 @@ class TrackerState {
     this.sessionColor = 0,
     this.weeklyColor = 1,
     this.titleWeight = 800,
+    this.showForecast = true,
     this.flippedLines = const [],
     this.services = QuotaService.values,
     this.readings = const [],
@@ -193,6 +194,9 @@ class TrackerState {
   /// Font weight of page titles: 600, 700 or 800.
   final int titleWeight;
 
+  /// Whether single line charts estimate when quota reaches 0%.
+  final bool showForecast;
+
   /// Combined chart lines switched away from their default, which is session
   /// on and weekly off, so accounts added later still show up.
   final List<String> flippedLines;
@@ -219,6 +223,7 @@ class TrackerState {
     int? sessionColor,
     int? weeklyColor,
     int? titleWeight,
+    bool? showForecast,
     List<String>? flippedLines,
     List<QuotaService>? services,
     List<QuotaReading>? readings,
@@ -241,6 +246,7 @@ class TrackerState {
     sessionColor: sessionColor ?? this.sessionColor,
     weeklyColor: weeklyColor ?? this.weeklyColor,
     titleWeight: titleWeight ?? this.titleWeight,
+    showForecast: showForecast ?? this.showForecast,
     flippedLines: flippedLines ?? this.flippedLines,
     services: services ?? this.services,
     readings: readings ?? this.readings,
@@ -415,6 +421,7 @@ class TrackerState {
     'sessionColor': sessionColor,
     'weeklyColor': weeklyColor,
     'titleWeight': titleWeight,
+    'showForecast': showForecast,
     'flippedLines': flippedLines,
     'services': services.map((service) => service.name).toList(),
     if (includeReadings)
@@ -445,6 +452,7 @@ class TrackerState {
       sessionColor: (json['sessionColor'] as int? ?? 0).clamp(0, 7),
       weeklyColor: (json['weeklyColor'] as int? ?? 1).clamp(0, 7),
       titleWeight: (json['titleWeight'] as int? ?? 800).clamp(600, 800),
+      showForecast: json['showForecast'] != false,
       flippedLines: (json['flippedLines'] as List?)?.cast<String>() ?? const [],
       services:
           (json['services'] as List?)
