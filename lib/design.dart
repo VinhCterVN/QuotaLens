@@ -728,14 +728,14 @@ class PickerPill extends StatelessWidget {
       style: OutlinedButton.styleFrom(
         // Drawn at 36; the default tap target still pads touches to 48.
         minimumSize: const Size(48, 36),
-        padding: const EdgeInsets.only(left: 12, right: 8),
+        padding: const EdgeInsets.only(left: 10, right: 6),
         foregroundColor: context.colors.onSurface,
         backgroundColor: context.colors.surface,
         side: BorderSide(color: context.colors.outlineVariant),
       ),
       child: Row(
         children: [
-          if (leading != null) ...[leading!, const SizedBox(width: 8)],
+          if (leading != null) ...[leading!, const SizedBox(width: 6)],
           Expanded(
             child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),

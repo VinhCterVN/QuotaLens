@@ -439,7 +439,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
               Row(
                 children: [
                   Expanded(
-                    flex: 5,
+                    flex: 25,
                     child: PickerPill(
                       active.service.short,
                       label: 'Account',
@@ -466,13 +466,18 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    flex: 4,
+                    flex: 21,
                     child: PickerPill(
                       (selected?.label ?? bucket.label).replaceAll(
                         ' window',
                         '',
                       ),
                       label: 'Quota window',
+                      leading: Icon(
+                        Icons.schedule,
+                        size: 16,
+                        color: context.tone(Tone.reset).$1,
+                      ),
                       onPressed: () async {
                         final index = await pickOption(
                           context,
@@ -500,10 +505,15 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    flex: 3,
+                    flex: 16,
                     child: PickerPill(
                       const ['24h', '7d', '30d', '90d', 'Custom'][range],
                       label: 'Time range',
+                      leading: Icon(
+                        Icons.date_range,
+                        size: 16,
+                        color: context.series(6),
+                      ),
                       onPressed: () async {
                         final index = await pickOption(
                           context,
