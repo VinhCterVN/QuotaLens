@@ -1,0 +1,1161 @@
+import 'package:flutter/material.dart' hide Badge;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'design.dart';
+import 'platform.dart';
+import 'quota.dart';
+import 'trend.dart';
+import 'sync/model.dart';
+import 'sync/pages.dart';
+import 'sync/web.dart';
+
+DateTime watchClock(WidgetRef ref) =>
+    ref.watch(clockProvider).value ?? DateTime.now();
+
+int? currentPercent(QuotaReading? reading, DateTime now) =>
+    reading == null || reading.expiredAt(now) ? null : reading.remaining;
+
+Future<void> openUsage(BuildContext context, QuotaService service) async {
+  try {
+    if (service == QuotaService.antigravity && await openAntigravity()) return;
+    if (await launchUrl(
+      Uri.parse(service.usageUrl),
+      mode: LaunchMode.externalApplication,
+    )) {
+      return;
+    }
+  } on Exception {
+    // A browser or the provider app may be missing.
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not open ${service.short} usage.')),
+    );
+  }
+}
+
+Future<void> enterReading(
+  BuildContext context,
+  WidgetRef ref,
+  QuotaService service,
+) async {
+  final tracker = ref.read(trackerProvider.notifier);
+  final reading = await showModalBottomSheet<QuotaReading>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (_) => _ReadingForm(service),
+  );
+  if (reading == null) return;
+  try {
+    await tracker.record(reading);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Reading saved')));
+    }
+  } on StateError {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the reading.')),
+      );
+    }
+  } on Exception {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the reading.')),
+      );
+    }
+  }
+}
+
+class _ReadingForm extends StatefulWidget {
+  const _ReadingForm(this.service);
+  final QuotaService service;
+
+  @override
+  State<_ReadingForm> createState() => _ReadingFormState();
+}
+
+class _ReadingFormState extends State<_ReadingForm> {
+  final key = GlobalKey<FormState>();
+  final percent = TextEditingController();
+  QuotaBucket bucket = QuotaBucket.session;
+  DateTime? reset;
+
+  @override
+  void dispose() {
+    percent.dispose();
+    super.dispose();
+  }
+
+  Future<void> chooseReset() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: reset ?? now,
+      firstDate: DateUtils.dateOnly(now),
+      lastDate: now.add(const Duration(days: 366)),
+    );
+    if (!mounted || date == null) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(reset ?? now),
+    );
+    if (!mounted || time == null) return;
+    setState(
+      () => reset = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: EdgeInsets.fromLTRB(
+      20,
+      0,
+      20,
+      24 + MediaQuery.viewInsetsOf(context).bottom,
+    ),
+    child: Form(
+      key: key,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Record ${widget.service.short} quota',
+            style: Theme.of(context).textTheme.headlineMedium,
+          ),
+          const SizedBox(height: 16),
+          SegmentedButton<QuotaBucket>(
+            segments: [
+              for (final item in QuotaBucket.values)
+                ButtonSegment(value: item, label: Text(item.label)),
+            ],
+            selected: {bucket},
+            onSelectionChanged: (value) =>
+                setState(() => bucket = value.single),
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: percent,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Percentage remaining',
+              suffixText: '%',
+            ),
+            validator: (value) {
+              final parsed = int.tryParse(value?.trim() ?? '');
+              return parsed == null || parsed < 0 || parsed > 100
+                  ? 'Enter a whole number from 0 to 100'
+                  : null;
+            },
+          ),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.schedule),
+            title: Text(
+              reset == null
+                  ? 'Reset time (optional)'
+                  : '${MaterialLocalizations.of(context).formatMediumDate(reset!)} · ${TimeOfDay.fromDateTime(reset!).format(context)}',
+            ),
+            onTap: chooseReset,
+            trailing: reset == null
+                ? null
+                : IconButton(
+                    tooltip: 'Clear reset time',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() => reset = null),
+                  ),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (key.currentState?.validate() != true) return;
+              final now = DateTime.now();
+              if (reset?.isAfter(now) == false) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Choose a future reset time.')),
+                );
+                return;
+              }
+              Navigator.pop(
+                context,
+                QuotaReading(
+                  widget.service,
+                  bucket,
+                  int.parse(percent.text.trim()),
+                  now,
+                  reset,
+                ),
+              );
+            },
+            child: const Text('Save reading'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class ProviderMark extends StatelessWidget {
+  const ProviderMark(this.service, this.hero, {super.key});
+  final QuotaService service;
+  final String hero;
+
+  @override
+  Widget build(BuildContext context) => Hero(
+    tag: '$hero/${service.name}',
+    child: Material(
+      borderRadius: BorderRadius.circular(15),
+      color: switch (service) {
+        QuotaService.claude => context.colors.secondaryContainer,
+        QuotaService.chatgpt => context.colors.surfaceContainer,
+        QuotaService.antigravity => context.tone(Tone.healthy).$2,
+      },
+      child: SizedBox.square(
+        dimension: 40,
+        child: Center(child: DesignIcon(service.name, service.icon)),
+      ),
+    ),
+  );
+}
+
+class OverviewPage extends ConsumerStatefulWidget {
+  const OverviewPage({super.key});
+  @override
+  ConsumerState<OverviewPage> createState() => _OverviewPageState();
+}
+
+class _OverviewPageState extends ConsumerState<OverviewPage> {
+  bool low = false;
+  bool sort = false;
+  final expanded = <QuotaService>{QuotaService.claude};
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(trackerViewProvider);
+    final now = watchClock(ref);
+    final tracked = state.services
+        .map((service) => state.latest(service, QuotaBucket.session, now))
+        .whereType<QuotaReading>()
+        .toList();
+    final current = tracked
+        .where((reading) => !reading.expiredAt(now))
+        .toList();
+    current.sort((a, b) => a.remaining.compareTo(b.remaining));
+    final lowest = current.firstOrNull;
+    final resets = [
+      for (final service in state.services)
+        for (final bucket in QuotaBucket.values)
+          if (state.latest(service, bucket, now) case final reading?)
+            if (reading.resetsAt?.isAfter(now) == true) reading,
+    ]..sort((a, b) => a.resetsAt!.compareTo(b.resetsAt!));
+    final next = resets.firstOrNull;
+    final services = state.services.where((service) {
+      final percent = currentPercent(
+        state.latest(service, QuotaBucket.session, now),
+        now,
+      );
+      return !low || (percent != null && percent < 20);
+    }).toList();
+    if (sort) {
+      int rank(QuotaService service) =>
+          currentPercent(
+            state.latest(service, QuotaBucket.session, now),
+            now,
+          ) ??
+          101;
+      services.sort((a, b) => rank(a).compareTo(rank(b)));
+    }
+    final newest = tracked.fold<DateTime?>(
+      null,
+      (value, reading) => value == null || reading.recordedAt.isAfter(value)
+          ? reading.recordedAt
+          : value,
+    );
+    return Column(
+      children: [
+        QuotaHeader(
+          'QuotaLens',
+          state.companion.lastSync != null && !state.sample
+              ? 'Checked ${age(state.companion.lastSync!, now).toLowerCase()}'
+              : newest == null
+              ? '${state.services.length} providers · Local tracking'
+              : '${age(newest, now)} · ${state.services.length} providers',
+          sample: state.sample,
+          actions: [
+            RoundAction(Icons.refresh, 'Update quotas', () {
+              if (!state.connected) {
+                context.go('/providers');
+              } else {
+                refreshQuotas(ref);
+              }
+            }, asset: 'refresh'),
+            RoundAction(
+              Icons.notifications_none,
+              'Alerts and rules',
+              () => context.push('/alerts'),
+              asset: 'bell',
+            ),
+          ],
+        ),
+        Expanded(
+          child: PageList(
+            storageKey: 'overview',
+            onRefresh: state.connected ? () => refreshQuotas(ref) : null,
+            children: [
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _Highlight(
+                        badge: 'Low Quota',
+                        icon: Icons.warning_amber,
+                        tone: Tone.critical,
+                        value: lowest == null ? '—%' : '${lowest.remaining}%',
+                        label: lowest?.service.short ?? 'No readings',
+                        subtitle: 'Session limit',
+                        ring: lowest?.remaining,
+                        onTap: lowest == null
+                            ? null
+                            : () => context.push(
+                                '/overview/provider/${lowest.service.name}',
+                              ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _Highlight(
+                        badge: 'Next Reset',
+                        icon: Icons.autorenew,
+                        tone: Tone.reset,
+                        value: next == null
+                            ? '—'
+                            : countdown(next.resetsAt!, now),
+                        label: next?.service.short ?? 'No reset time',
+                        subtitle: resets.length < 2
+                            ? 'Quota window'
+                            : '${resets[1].service.short} in ${countdown(resets[1].resetsAt!, now)}',
+                        onTap: next == null
+                            ? null
+                            : () => context.push(
+                                '/overview/provider/${next.service.name}',
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Filters(
+                options: [
+                  'All (${state.services.length})',
+                  'Low Quota',
+                  sort ? 'Default order' : 'Lowest first',
+                ],
+                selected: low ? 1 : 0,
+                onSelected: (i) => setState(() {
+                  if (i == 2) {
+                    sort = !sort;
+                  } else {
+                    low = i == 1;
+                  }
+                }),
+              ),
+              if (services.isEmpty)
+                Panel(
+                  child: Text(
+                    low
+                        ? 'No providers below 20%.'
+                        : 'Enable a provider to start tracking.',
+                  ),
+                ),
+              for (final service in services)
+                _ProviderCard(
+                  service: service,
+                  state: state,
+                  now: now,
+                  expanded: expanded.contains(service),
+                  onExpand: () => setState(() {
+                    if (!expanded.remove(service)) expanded.add(service);
+                  }),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Highlight extends StatelessWidget {
+  const _Highlight({
+    required this.badge,
+    required this.icon,
+    required this.tone,
+    required this.value,
+    required this.label,
+    required this.subtitle,
+    this.ring,
+    this.onTap,
+  });
+  final String badge, value, label, subtitle;
+  final IconData icon;
+  final Tone tone;
+  final int? ring;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    padding: const EdgeInsets.all(12),
+    onTap: onTap,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Badge(badge, tone: tone, icon: icon),
+        const SizedBox(height: 7),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      value,
+                      style: mono(
+                        context,
+                        size: 24,
+                        bold: true,
+                        color: context.colors.onSurface,
+                      ),
+                    ),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            if (ring != null) const SizedBox(width: 8),
+            if (ring != null)
+              SizedBox.square(
+                dimension: 36,
+                child: Meter(ring, height: 4, ring: true),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+String statusLabel(Tone tone) => switch (tone) {
+  Tone.healthy => 'Healthy',
+  Tone.moderate => 'Moderate',
+  Tone.critical => 'Low Quota',
+  Tone.reset => 'Reset',
+  Tone.stale => 'Unavailable',
+};
+
+IconData statusIcon(Tone tone) => switch (tone) {
+  Tone.healthy => Icons.check_circle_outline,
+  Tone.moderate => Icons.timelapse,
+  Tone.critical => Icons.warning_amber,
+  Tone.reset => Icons.autorenew,
+  Tone.stale => Icons.cloud_off_outlined,
+};
+
+class _ProviderCard extends StatelessWidget {
+  const _ProviderCard({
+    required this.service,
+    required this.state,
+    required this.now,
+    required this.expanded,
+    required this.onExpand,
+  });
+  final QuotaService service;
+  final TrackerState state;
+  final DateTime now;
+  final bool expanded;
+  final VoidCallback onExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = state.latest(service, QuotaBucket.session, now);
+    final weekly = state.latest(service, QuotaBucket.weekly, now);
+    final live = !state.sample && state.activeAccount(service) != null;
+    final source = state.webStatus(service) == null ? 'Companion' : 'Signed in';
+    final amountOnly = live && session == null
+        ? state
+              .newestBuckets(service)
+              .values
+              .where(
+                (item) =>
+                    item.kind == QuotaKind.subscription &&
+                    item.remainingAmount != null,
+              )
+              .firstOrNull
+        : null;
+    final stale =
+        live &&
+        session != null &&
+        now.difference(session.recordedAt) > const Duration(hours: 24);
+    final tone = stale ? Tone.stale : quotaTone(currentPercent(session, now));
+    final reset = session?.resetsAt;
+    final padding = state.compact ? 12.0 : 16.0;
+    return Panel(
+      // The 48dp expander row already supplies most of the bottom space.
+      padding: EdgeInsets.fromLTRB(
+        padding,
+        padding,
+        padding,
+        expanded ? padding : 4,
+      ),
+      onTap: () => context.push('/overview/provider/${service.name}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ProviderMark(service, 'overview'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 4,
+                  runSpacing: 6,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          service.label,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          state.sample
+                              ? 'Subscription sample'
+                              : live
+                              ? session == null
+                                    ? source
+                                    : '$source · ${age(session.recordedAt, now)}'
+                              : session == null
+                              ? 'Manual tracking'
+                              : 'Manual · ${age(session.recordedAt, now)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                    Badge(
+                      session?.expiredAt(now) == true
+                          ? (live ? 'Reset pending' : 'Stale')
+                          : stale
+                          ? 'Stale'
+                          : amountOnly != null
+                          ? 'Amount quota'
+                          : statusLabel(tone),
+                      tone: tone,
+                      icon: statusIcon(tone),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (amountOnly != null)
+            SnapshotTile(amountOnly, now)
+          else if (expanded) ...[
+            QuotaMetric(session?.displayLabel ?? 'Session usage', session, now),
+            const SizedBox(height: 10),
+            QuotaMetric('Weekly allowance', weekly, now),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  child: QuotaMetric(
+                    session?.displayLabel ?? 'Session',
+                    session,
+                    now,
+                    compact: true,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: QuotaMetric('Weekly', weekly, now, compact: true),
+                ),
+              ],
+            ),
+          const SizedBox(height: 12),
+          const Divider(),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  reset == null
+                      ? 'Reset time unavailable'
+                      : session!.expiredAt(now)
+                      ? (live
+                            ? 'Reset pending verification'
+                            : 'Reset window passed')
+                      : 'Resets in ${countdown(reset, now)}',
+                  style: mono(
+                    context,
+                    color: reset == null ? null : context.tone(Tone.reset).$1,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: onExpand,
+                style: flushButton,
+                iconAlignment: IconAlignment.end,
+                icon: Icon(
+                  expanded ? Icons.expand_less : Icons.expand_more,
+                  size: 16,
+                ),
+                label: const Text('Windows'),
+              ),
+            ],
+          ),
+          AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 240),
+            curve: motionCurve,
+            child: expanded
+                ? Container(
+                    padding: const EdgeInsets.all(10),
+                    color: context.colors.surfaceContainerLow,
+                    child: Column(
+                      children: [
+                        _WindowRow(
+                          'Session reading',
+                          currentPercent(session, now),
+                        ),
+                        const SizedBox(height: 6),
+                        _WindowRow(
+                          'Weekly reading',
+                          currentPercent(weekly, now),
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WindowRow extends StatelessWidget {
+  const _WindowRow(this.label, this.percent, {this.compact = false});
+  final bool compact;
+  final String label;
+  final int? percent;
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          label,
+          maxLines: compact ? 1 : null,
+          overflow: compact ? TextOverflow.ellipsis : null,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+      const SizedBox(width: 8),
+      Text(
+        percent == null ? '—' : '$percent%${compact ? '' : ' left'}',
+        style: mono(context, color: context.tone(quotaTone(percent)).$1),
+      ),
+    ],
+  );
+}
+
+class QuotaMetric extends StatelessWidget {
+  const QuotaMetric(
+    this.label,
+    this.reading,
+    this.now, {
+    super.key,
+    this.compact = false,
+  });
+  final bool compact;
+  final String label;
+  final QuotaReading? reading;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = currentPercent(reading, now);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _WindowRow(label, percent, compact: compact),
+        const SizedBox(height: 5),
+        Meter(percent),
+      ],
+    );
+  }
+}
+
+class ProvidersPage extends ConsumerStatefulWidget {
+  const ProvidersPage({super.key});
+  @override
+  ConsumerState<ProvidersPage> createState() => _ProvidersPageState();
+}
+
+class _ProvidersPageState extends ConsumerState<ProvidersPage> {
+  String query = '';
+  int filter = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(trackerViewProvider);
+    final controller = ref.read(trackerProvider.notifier);
+    final now = watchClock(ref);
+    bool matches(QuotaService service) {
+      final label =
+          '${service.label} ${service == QuotaService.chatgpt
+              ? 'Codex'
+              : service == QuotaService.antigravity
+              ? 'Gemini'
+              : 'Claude Code'}';
+      return label.toLowerCase().contains(query.trim().toLowerCase());
+    }
+
+    final visible = state.services.where(matches).where((service) {
+      final reading =
+          state.latest(service, QuotaBucket.session, now) ??
+          state.latest(service, QuotaBucket.weekly, now);
+      return filter == 0 ||
+          (filter == 1
+              ? currentPercent(reading, now) != null
+              : currentPercent(reading, now) == null);
+    }).toList();
+    final disabled = QuotaService.values.where(
+      (service) => !state.services.contains(service) && matches(service),
+    );
+    return Column(
+      children: [
+        QuotaHeader(
+          'Providers',
+          '${state.services.length} tracked · On-device',
+          sample: state.sample,
+        ),
+        Expanded(
+          child: PageList(
+            storageKey: 'providers',
+            children: [
+              TextField(
+                onChanged: (value) => setState(() => query = value),
+                style: const TextStyle(fontSize: 14),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(vertical: 14),
+                  prefixIconConstraints: BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 48,
+                  ),
+                  prefixIcon: Center(
+                    widthFactor: 1,
+                    child: DesignIcon('search', Icons.search),
+                  ),
+                  hintText: 'Search Claude, ChatGPT, Antigravity…',
+                ),
+              ),
+              Filters(
+                options: const ['All', 'With readings', 'Unavailable'],
+                selected: filter,
+                onSelected: (value) => setState(() => filter = value),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Tracked providers',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                  if (query.isEmpty && filter == 0 && visible.length > 1)
+                    Text(
+                      'Drag to reorder',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+              if (visible.isEmpty)
+                const Panel(child: Text('No matching providers.')),
+              if (visible.isNotEmpty)
+                ReorderableListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  buildDefaultDragHandles: false,
+                  itemCount: visible.length,
+                  onReorderItem: (from, to) {
+                    if (query.isNotEmpty || filter != 0) return;
+                    final services = [...state.services];
+                    final service = services.removeAt(from);
+                    services.insert(to, service);
+                    controller.update(state.copyWith(services: services));
+                  },
+                  itemBuilder: (context, index) {
+                    final service = visible[index];
+                    final reading =
+                        state.latest(service, QuotaBucket.session, now) ??
+                        state.latest(service, QuotaBucket.weekly, now);
+                    final available = currentPercent(reading, now) != null;
+                    return Padding(
+                      key: ValueKey(service),
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Panel(
+                        padding: const EdgeInsets.all(12),
+                        onTap: () =>
+                            context.push('/providers/provider/${service.name}'),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                if (query.isEmpty && filter == 0)
+                                  ReorderableDragStartListener(
+                                    index: index,
+                                    child: const Padding(
+                                      padding: EdgeInsets.only(right: 8),
+                                      child: DesignIcon(
+                                        'drag',
+                                        Icons.drag_indicator,
+                                      ),
+                                    ),
+                                  ),
+                                ProviderMark(service, 'providers'),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        service.label,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium,
+                                      ),
+                                      Text(
+                                        available
+                                            ? 'Recorded ${age(reading!.recordedAt, now).toLowerCase()}'
+                                            : 'Quota reading unavailable',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuButton<String>(
+                                  tooltip: 'Manage ${service.short}',
+                                  onSelected: (value) {
+                                    if (value == 'usage') {
+                                      openUsage(context, service);
+                                    }
+                                    if (value == 'record') {
+                                      enterReading(context, ref, service);
+                                    }
+                                    if (value == 'hide') {
+                                      controller.update(
+                                        state.copyWith(
+                                          services: [...state.services]
+                                            ..remove(service),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'usage',
+                                      child: Text('Open usage'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'record',
+                                      child: Text('Record reading'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'hide',
+                                      child: Text('Stop tracking'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            const Divider(),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        openUsage(context, service),
+                                    child: const Text('Open usage'),
+                                  ),
+                                  FilledButton.tonal(
+                                    onPressed: () =>
+                                        enterReading(context, ref, service),
+                                    child: const Text('Record'),
+                                  ),
+                                  if (webHosts.containsKey(service) &&
+                                      state.webStatus(service) != 'connected')
+                                    FilledButton(
+                                      onPressed: () => context.push(
+                                        '/sign-in/${service.name}',
+                                      ),
+                                      child: const Text('Sign in'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              if (disabled.isNotEmpty)
+                Text(
+                  'Available to track',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              for (final service in disabled)
+                Panel(
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(service.label)),
+                      FilledButton.tonal(
+                        onPressed: () => controller.update(
+                          state.copyWith(
+                            services: [...state.services, service],
+                          ),
+                        ),
+                        child: const Text('Track'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class ProviderDetailPage extends ConsumerWidget {
+  const ProviderDetailPage(this.service, {super.key});
+  final QuotaService service;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(trackerViewProvider);
+    final now = watchClock(ref);
+    final session = state.latest(service, QuotaBucket.session, now);
+    final weekly = state.latest(service, QuotaBucket.weekly, now);
+    final percent = currentPercent(session, now);
+    final tone = quotaTone(percent);
+    final hero = GoRouterState.of(context).uri.path.startsWith('/providers')
+        ? 'providers'
+        : 'overview';
+    final reset = session?.resetsAt;
+    final snapshots = state.newestBuckets(service).values;
+    return Column(
+      children: [
+        QuotaHeader(
+          service.label,
+          state.sample
+              ? 'Subscription sample'
+              : state.activeAccount(service) == null
+              ? 'Manual quota tracking'
+              : state.webStatus(service) == null
+              ? 'Companion quota tracking'
+              : 'Signed in on this phone',
+          leading: RoundAction(Icons.arrow_back, 'Back', () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/$hero');
+            }
+          }, asset: 'back'),
+          actions: [
+            RoundAction(
+              Icons.notifications_none,
+              'Alerts and rules',
+              () => context.push('/alerts'),
+              asset: 'bell_alert',
+            ),
+          ],
+        ),
+        Expanded(
+          child: PageList(
+            children: [
+              Panel(
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        ProviderMark(service, hero),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Badge(
+                              session?.expiredAt(now) == true
+                                  ? 'Stale'
+                                  : statusLabel(tone),
+                              tone: tone,
+                              icon: statusIcon(tone),
+                            ),
+                          ),
+                        ),
+                        if (state.sample) const Badge('Sample Data'),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    QuotaRing(percent, caption: 'Session left'),
+                    const SizedBox(height: 20),
+                    Badge(
+                      reset == null
+                          ? 'Reset time unavailable'
+                          : session!.expiredAt(now)
+                          ? 'Reset window passed'
+                          : 'Resets in ${countdown(reset, now)}',
+                      tone: Tone.reset,
+                      icon: Icons.autorenew,
+                    ),
+                    if (session != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Recorded ${age(session.recordedAt, now).toLowerCase()}',
+                        style: mono(context),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Text(
+                'Quota buckets',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              if (snapshots.isNotEmpty)
+                Panel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (snapshots.first.plan case final plan?)
+                        Text(
+                          plan,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      for (final snapshot in snapshots)
+                        SnapshotTile(snapshot, now),
+                    ],
+                  ),
+                )
+              else
+                Panel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${service.short} subscription',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 12),
+                      QuotaMetric(
+                        session?.displayLabel ?? 'Session window',
+                        session,
+                        now,
+                      ),
+                      const SizedBox(height: 12),
+                      QuotaMetric('Weekly window', weekly, now),
+                    ],
+                  ),
+                ),
+              TrendPanel(
+                title: 'Session depletion',
+                subtitle: '% remaining · Recorded history',
+                readings: state
+                    .history(now)
+                    .where(
+                      (reading) =>
+                          reading.service == service &&
+                          reading.bucket == QuotaBucket.session,
+                    )
+                    .toList(),
+                showForecast: true,
+              ),
+              if (!state.sample) ProviderAccountPanel(service),
+              Panel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Update quota',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      service == QuotaService.antigravity
+                          ? 'Open Antigravity and go to Plan and Usage.'
+                          : 'Open ${service.short} and go to Settings → Usage.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => openUsage(context, service),
+                          child: const Text('Open usage'),
+                        ),
+                        FilledButton(
+                          onPressed: () => enterReading(context, ref, service),
+                          child: const Text('Record reading'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
