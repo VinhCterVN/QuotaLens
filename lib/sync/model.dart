@@ -174,11 +174,14 @@ class QuotaSnapshot {
   }
 }
 
-/// A provider account signed in on this phone.
+/// A provider account signed in on this phone or read from a server.
 class WebAccount {
-  const WebAccount({this.connected = true, this.profile});
+  const WebAccount({this.connected = true, this.profile, this.server});
   final bool connected;
 
   /// WebView profile holding this account's session; null is the shared one.
   final String? profile;
+
+  /// Link to the user's own server, including its token.
+  final String? server;
 }

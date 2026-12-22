@@ -40,9 +40,87 @@ void main() {
   });
 
   test('tab transition direction follows index order', () {
-    expect(tabSlideOffset(0, 3).dx, greaterThan(0));
-    expect(tabSlideOffset(3, 1).dx, lessThan(0));
-    expect(tabSlideOffset(2, 2), Offset.zero);
+    expect([tabSlide(0, 3), tabSlide(3, 1), tabSlide(2, 2)], [1, -1, 0]);
+  });
+
+  testWidgets('pages slide side by side without fading', (tester) async {
+    final prefs = await preferences(const TrackerState(onboarded: true));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+        child: const MainApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final width = tester.getSize(find.byType(MaterialApp)).width;
+    Future<void> check(String tab, Type old, Type next, int side) async {
+      await tester.tap(find.text(tab).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      final from = tester.getTopLeft(find.byType(old)).dx;
+      final to = tester.getTopLeft(find.byType(next)).dx;
+      expect(to * side, greaterThan(0));
+      expect(to - from, moreOrLessEquals(width * side, epsilon: 1));
+      expect(
+        find.ancestor(
+          of: find.byType(next),
+          matching: find.byType(FadeTransition),
+        ),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byType(next)).dx, 0);
+    }
+
+    await check('Settings', OverviewPage, SettingsPage, 1);
+    await check('Overview', SettingsPage, OverviewPage, -1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('summary cards describe the real quota state', (tester) async {
+    Future<void> show(int session, int weekly) async {
+      final now = DateTime.now();
+      QuotaReading reading(QuotaBucket bucket, int left, int hours) =>
+          QuotaReading(
+            QuotaService.claude,
+            bucket,
+            left,
+            now,
+            now.add(Duration(hours: hours, minutes: 1)),
+          );
+      final prefs = await preferences(
+        TrackerState(
+          onboarded: true,
+          readings: [
+            reading(QuotaBucket.session, session, 2),
+            reading(QuotaBucket.weekly, weekly, 50),
+          ],
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [preferencesProvider.overrideWithValue(prefs)],
+          child: const MainApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // Only the filter chip may say "Low Quota" while 80% is left.
+    await show(100, 80);
+    expect(find.text('Lowest Quota'), findsOneWidget);
+    expect(find.text('Low Quota'), findsOneWidget);
+    expect(find.text('Weekly left'), findsOneWidget);
+    // The full session window resets sooner but gives nothing back.
+    expect(find.text('Weekly · 80% left'), findsOneWidget);
+
+    await show(60, 9);
+    expect(find.text('Lowest Quota'), findsNothing);
+    // Card, filter and provider badge agree.
+    expect(find.text('Low Quota'), findsNWidgets(3));
+    expect(find.text('Session · 60% left'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   test('zero remains valid until the reset window ends', () {

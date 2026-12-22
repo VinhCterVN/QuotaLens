@@ -10,8 +10,6 @@ import 'quota.dart';
 import 'trend.dart';
 import 'sync/model.dart';
 
-import 'sync/web.dart';
-
 DateTime watchClock(WidgetRef ref) =>
     ref.watch(clockProvider).value ?? DateTime.now();
 
@@ -225,6 +223,46 @@ class ProviderMark extends StatelessWidget {
   );
 }
 
+/// The account's most depleted window; null when nothing is current.
+QuotaReading? lowestReading(
+  TrackerState state,
+  QuotaAccount account,
+  DateTime now,
+) {
+  QuotaReading? lowest;
+  for (final bucket in QuotaBucket.values) {
+    final reading = state.latest(account, bucket, now);
+    if (reading == null ||
+        reading.expiredAt(now) ||
+        (account.id != null &&
+            now.difference(reading.recordedAt) > const Duration(hours: 24))) {
+      continue;
+    }
+    if (lowest == null || reading.remaining < lowest.remaining) {
+      lowest = reading;
+    }
+  }
+  return lowest;
+}
+
+/// The soonest reset that gives quota back; a full window gains nothing.
+QuotaReading? nextReset(TrackerState state, DateTime now) {
+  QuotaReading? next;
+  for (final account in state.accounts) {
+    for (final bucket in QuotaBucket.values) {
+      final reading = state.latest(account, bucket, now);
+      final reset = reading?.resetsAt;
+      if (reading == null ||
+          reading.remaining == 100 ||
+          reset?.isAfter(now) != true) {
+        continue;
+      }
+      if (next == null || reset!.isBefore(next.resetsAt!)) next = reading;
+    }
+  }
+  return next;
+}
+
 class OverviewPage extends ConsumerStatefulWidget {
   const OverviewPage({super.key});
   @override
@@ -245,32 +283,30 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
         .map((account) => state.latest(account, QuotaBucket.session, now))
         .whereType<QuotaReading>()
         .toList();
-    final current = tracked
-        .where((reading) => !reading.expiredAt(now))
+    int? percent(QuotaAccount account) =>
+        lowestReading(state, account, now)?.remaining;
+    final lowest = accounts
+        .map((account) => lowestReading(state, account, now))
+        .nonNulls
+        .fold<QuotaReading?>(
+          null,
+          (low, item) =>
+              low == null || item.remaining < low.remaining ? item : low,
+        );
+    final lowestTone = quotaTone(lowest?.remaining);
+    final next = nextReset(state, now);
+    // Says which account a card means when a provider has several.
+    String owner(QuotaReading reading) =>
+        state.accountsFor(reading.service).length < 2
+        ? ''
+        : '\n${state.accountLabel(reading.account)}';
+    final shown = accounts
+        .where(
+          (account) => !low || quotaTone(percent(account)) == Tone.critical,
+        )
         .toList();
-    current.sort((a, b) => a.remaining.compareTo(b.remaining));
-    final lowest = current.firstOrNull;
-    final resets = [
-      for (final account in accounts)
-        for (final bucket in QuotaBucket.values)
-          if (state.latest(account, bucket, now) case final reading?)
-            if (reading.resetsAt?.isAfter(now) == true) reading,
-    ]..sort((a, b) => a.resetsAt!.compareTo(b.resetsAt!));
-    final next = resets.firstOrNull;
-    final shown = accounts.where((account) {
-      final percent = currentPercent(
-        state.latest(account, QuotaBucket.session, now),
-        now,
-      );
-      return !low || (percent != null && percent < 20);
-    }).toList();
     if (sort) {
-      int rank(QuotaAccount account) =>
-          currentPercent(
-            state.latest(account, QuotaBucket.session, now),
-            now,
-          ) ??
-          101;
+      int rank(QuotaAccount account) => percent(account) ?? 101;
       shown.sort((a, b) => rank(a).compareTo(rank(b)));
     }
     final newest = tracked.fold<DateTime?>(
@@ -316,12 +352,16 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                   children: [
                     Expanded(
                       child: _Highlight(
-                        badge: 'Low Quota',
-                        icon: Icons.warning_amber,
-                        tone: Tone.critical,
+                        badge: lowestTone == Tone.critical
+                            ? 'Low Quota'
+                            : 'Lowest Quota',
+                        icon: statusIcon(lowestTone),
+                        tone: lowestTone,
                         value: lowest == null ? '—%' : '${lowest.remaining}%',
                         label: lowest?.service.short ?? 'No readings',
-                        subtitle: 'Session limit',
+                        subtitle: lowest == null
+                            ? 'Quota left'
+                            : '${lowest.bucket.label} left${owner(lowest)}',
                         ring: lowest?.remaining,
                         onTap: lowest == null
                             ? null
@@ -339,10 +379,10 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                         value: next == null
                             ? '—'
                             : countdown(next.resetsAt!, now),
-                        label: next?.service.short ?? 'No reset time',
-                        subtitle: resets.length < 2
-                            ? 'Quota window'
-                            : '${resets[1].service.short} in ${countdown(resets[1].resetsAt!, now)}',
+                        label: next?.service.short ?? 'Nothing to reset',
+                        subtitle: next == null
+                            ? 'No used quota is waiting'
+                            : '${next.bucket.label} · ${next.remaining}% left${owner(next)}',
                         onTap: next == null
                             ? null
                             : () => context.push(
@@ -517,7 +557,10 @@ class _ProviderCard extends StatelessWidget {
         live &&
         session != null &&
         now.difference(session.recordedAt) > const Duration(hours: 24);
-    final tone = stale ? Tone.stale : quotaTone(currentPercent(session, now));
+    // Same rule as the summary: a low weekly limit counts as low too.
+    final tone = stale || session?.expiredAt(now) == true
+        ? Tone.stale
+        : quotaTone(lowestReading(state, account, now)?.remaining);
     final reset = session?.resetsAt;
     final padding = state.compact ? 12.0 : 16.0;
     return Panel(
@@ -837,7 +880,7 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                     final reading = newest(service);
                     final accounts = state.accountsFor(service);
                     final signedIn = accounts.first.id != null;
-                    final canSignIn = webHosts.containsKey(service);
+
                     return Padding(
                       key: ValueKey(service),
                       padding: const EdgeInsets.only(bottom: 12),
@@ -878,12 +921,10 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                                       ),
                                       Text(
                                         signedIn
-                                            ? '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'} signed in'
+                                            ? '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'} connected'
                                             : reading != null
                                             ? 'Recorded ${age(reading.recordedAt, now).toLowerCase()}'
-                                            : canSignIn
-                                            ? 'Not signed in'
-                                            : 'Manual tracking',
+                                            : 'Not connected',
                                         style: Theme.of(context)
                                             .textTheme
                                             .bodySmall,
@@ -960,17 +1001,19 @@ class _ProvidersPageState extends ConsumerState<ProvidersPage> {
                                           enterReading(context, ref, service),
                                       child: const Text('Record'),
                                     ),
-                                  if (canSignIn && signedIn)
+                                  if (signedIn)
                                     FilledButton.tonal(
                                       onPressed: () =>
-                                          context.push(signInPath(service)),
-                                      child: const Text('Add account'),
+                                          connectAccount(context, service),
+                                      child: Text(
+                                        connectLabel(service, another: true),
+                                      ),
                                     ),
-                                  if (canSignIn && !signedIn)
+                                  if (!signedIn)
                                     FilledButton(
                                       onPressed: () =>
-                                          context.push(signInPath(service)),
-                                      child: const Text('Sign in'),
+                                          connectAccount(context, service),
+                                      child: Text(connectLabel(service)),
                                     ),
                                 ],
                               ),

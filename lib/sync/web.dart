@@ -11,6 +11,7 @@ import '../platform.dart';
 import '../quota.dart';
 import 'model.dart';
 import 'repository.dart';
+import 'server.dart';
 
 const webDataset = 'web:phone';
 
@@ -150,9 +151,14 @@ Future<String> readUsageHeadless(QuotaService service, String? profile) async {
   }
 }
 
-typedef UsageReader = Future<String> Function(QuotaService, String? profile);
+typedef UsageReader = Future<String> Function(QuotaService, WebAccount account);
 
-final webReaderProvider = Provider<UsageReader>((ref) => readUsageHeadless);
+Future<String> readUsage(QuotaService service, WebAccount account) =>
+    account.server == null
+    ? readUsageHeadless(service, account.profile)
+    : readServer(Uri.parse(account.server!));
+
+final webReaderProvider = Provider<UsageReader>((ref) => readUsage);
 
 List<QuotaSnapshot> parseWebUsage(
   QuotaService service,
@@ -187,7 +193,10 @@ List<QuotaSnapshot> parseWebUsage(
     return clean.isEmpty || clean.length > 200 ? null : clean;
   }
 
-  final captured = now.toUtc();
+  final usage = root['usage'];
+  final captured = service == QuotaService.antigravity
+      ? _savedAt(usage, now)
+      : now.toUtc();
   final account = (text(root['account']) ?? text(root['label']) ?? 'phone')
       .replaceAll('/', '-');
   final rows = <QuotaSnapshot>[];
@@ -209,7 +218,12 @@ List<QuotaSnapshot> parseWebUsage(
         label: label,
         kind: QuotaKind.subscription,
         source: QuotaSource.web,
-        plan: _planName(text(root['plan'])),
+        plan: _planName(
+          text(
+            root['plan'] ??
+                (usage is Map<String, dynamic> ? usage['plan'] : null),
+          ),
+        ),
         usedPercent: spent,
         remainingPercent: 100 - spent,
         windowSeconds: seconds,
@@ -219,11 +233,15 @@ List<QuotaSnapshot> parseWebUsage(
     );
   }
 
-  final usage = root['usage'];
   if (usage is Map<String, dynamic>) {
-    service == QuotaService.claude
-        ? _claude(usage, add)
-        : _chatgpt(usage, captured, add);
+    switch (service) {
+      case QuotaService.claude:
+        _claude(usage, add);
+      case QuotaService.chatgpt:
+        _chatgpt(usage, captured, add);
+      case QuotaService.antigravity:
+        _antigravity(usage, add);
+    }
   }
   if (rows.isEmpty) {
     throw const WebUsageFailure(
@@ -344,6 +362,45 @@ void _chatgpt(Map<String, dynamic> usage, DateTime now, _Add add) {
   }
 }
 
+/// A server repeats its last reading, so the reading keeps its own time.
+DateTime _savedAt(Object? usage, DateTime now) {
+  final saved = usage is Map<String, dynamic> && usage['capturedAt'] is String
+      ? DateTime.tryParse(usage['capturedAt'] as String)
+      : null;
+  if (saved == null) {
+    throw const WebUsageFailure('The server sent an unexpected answer.');
+  }
+  return (saved.isAfter(now) ? now : saved).toUtc();
+}
+
+void _antigravity(Map<String, dynamic> usage, _Add add) {
+  final buckets = usage['buckets'];
+  if (buckets is! Map<String, dynamic>) return;
+  for (final MapEntry(:key, :value) in buckets.entries) {
+    if (value is! Map<String, dynamic>) continue;
+    final left = value['remaining'];
+    final (label, seconds) = switch (key.split('-').last) {
+      '5h' => _claudeWindows['five_hour']!,
+      'weekly' => _claudeWindows['seven_day']!,
+      _ => ('', 0),
+    };
+    if (left is! num || seconds == 0) continue;
+    final gemini = key.startsWith('gemini-');
+    add(
+      // The summary shows the first bucket of each window: Gemini, not "3p".
+      gemini ? key : 'other-$key',
+      '${gemini
+          ? 'Gemini'
+          : key.startsWith('3p-')
+          ? 'Claude and GPT'
+          : key.substring(0, key.lastIndexOf('-'))} · $label',
+      100 - left * 100,
+      seconds,
+      DateTime.tryParse('${value['resetsAt']}'),
+    );
+  }
+}
+
 String? _planName(String? raw) {
   if (raw == null) return null;
   final value = raw.toLowerCase();
@@ -412,16 +469,18 @@ void linkAccount(
   Map<String, WebAccount> accounts,
   QuotaService service,
   String key,
-  String? profile,
-) {
+  String? profile, [
+  String? server,
+]) {
   accounts
     ..removeWhere(
       (other, value) =>
           other != key &&
           other.startsWith('${service.name}/') &&
-          value.profile == profile,
+          value.profile == profile &&
+          value.server == server,
     )
-    ..[key] = WebAccount(profile: profile);
+    ..[key] = WebAccount(profile: profile, server: server);
 }
 
 Future<void> saveWebUsage(
@@ -429,14 +488,20 @@ Future<void> saveWebUsage(
   QuotaService service,
   List<QuotaSnapshot> snapshots,
   int retentionDays,
-  String? profile,
-) async {
+  String? profile, [
+  String? server,
+]) async {
   final now = DateTime.now();
   await repository.saveReadings(webDataset, snapshots, now);
   await repository.updateAccounts(
     webDataset,
-    (accounts) =>
-        linkAccount(accounts, service, snapshots.first.accountKey, profile),
+    (accounts) => linkAccount(
+      accounts,
+      service,
+      snapshots.first.accountKey,
+      profile,
+      server,
+    ),
   );
   await repository.prune(
     webDataset,
@@ -454,20 +519,22 @@ Future<Map<String, String>> refreshWebUsage(
   final messages = <String, String>{};
   final saved = await repository.accounts(webDataset);
   for (final MapEntry(:key, value: account) in saved.entries) {
-    final service = webHosts.keys
+    final service = QuotaService.values
         .where((item) => key.startsWith('${item.name}/'))
         .firstOrNull;
     if (service == null || (!account.connected && !force)) continue;
     // A sign-out or new sign-in during a slow read must win.
     Future<bool> current() async {
       final now = (await repository.accounts(webDataset))[key];
-      return now != null && now.profile == account.profile;
+      return now != null &&
+          now.profile == account.profile &&
+          now.server == account.server;
     }
 
     try {
       final snapshots = parseWebUsage(
         service,
-        await read(service, account.profile),
+        await read(service, account),
         DateTime.now(),
       );
       if (await current()) {
@@ -477,6 +544,7 @@ Future<Map<String, String>> refreshWebUsage(
           snapshots,
           retentionDays,
           account.profile,
+          account.server,
         );
       }
     } on WebUsageFailure catch (failure) {
@@ -487,6 +555,7 @@ Future<Map<String, String>> refreshWebUsage(
           (accounts) => accounts[key] = WebAccount(
             connected: false,
             profile: account.profile,
+            server: account.server,
           ),
         );
       }
@@ -549,8 +618,9 @@ class WebUsageController extends Notifier<WebUsageView> {
   Future<void> connect(
     QuotaService service,
     String raw,
-    String? profile,
-  ) async {
+    String? profile, [
+    String? server,
+  ]) async {
     final repository = ref.read(quotaRepositoryProvider);
     if (repository == null) {
       throw const WebUsageFailure('Quota storage is unavailable.');
@@ -563,6 +633,7 @@ class WebUsageController extends Notifier<WebUsageView> {
       snapshots,
       ref.read(retentionProvider),
       profile,
+      server,
     );
     if (previous?.profile case final old? when old != profile) {
       await _clearSession(old);
@@ -582,11 +653,11 @@ class WebUsageController extends Notifier<WebUsageView> {
   /// Accounts that [signOut] of [key] ends: all that share its session.
   Set<String> sharing(String key) {
     final account = state.accounts[key];
-    return account?.profile != null
+    return account?.profile != null || account?.server != null
         ? {key}
         : {
             for (final MapEntry(:key, :value) in state.accounts.entries)
-              if (value.profile == null) key,
+              if (value.profile == null && value.server == null) key,
           };
   }
 
@@ -594,7 +665,8 @@ class WebUsageController extends Notifier<WebUsageView> {
     final repository = ref.read(quotaRepositoryProvider);
     if (repository == null) return;
     final ended = sharing(key);
-    await _clearSession(state.accounts[key]?.profile);
+    final account = state.accounts[key];
+    if (account?.server == null) await _clearSession(account?.profile);
     await repository.updateAccounts(
       webDataset,
       (accounts) => accounts.removeWhere((key, _) => ended.contains(key)),

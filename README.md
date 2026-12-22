@@ -7,7 +7,7 @@ An Android app that shows how much of your Claude, ChatGPT and Antigravity subsc
 - Session and weekly limits for each account, with reset countdowns
 - Several Claude or ChatGPT accounts side by side
 - History, analytics and a depletion estimate
-- Strip, small, medium and large home-screen widgets that adapt when resized, with a live reset countdown
+- Strip, small, medium and large home-screen widgets that adapt when resized, with a live reset countdown and light, dark or automatic theme
 - Low-quota, reset and stale-reading alerts
 - CSV and JSON export
 - Light and dark themes with three accent colors
@@ -18,11 +18,11 @@ An Android app that shows how much of your Claude, ChatGPT and Antigravity subsc
 | --- | --- |
 | Claude | Sign in on claude.ai inside the app |
 | ChatGPT and Codex | Sign in on chatgpt.com inside the app |
-| Antigravity | Enter readings by hand |
+| Antigravity | Connect your own server that runs the Antigravity CLI, or enter readings by hand |
 
 To connect a provider, open **Providers**, tap **Sign in** (or **Add account** for another one), and sign in on the provider's own website. Use your email, because Google blocks its sign-in button inside other apps.  Each account gets its own browser session. A second account needs a recent Android System WebView.
 
-Antigravity is manual because Google offers no way for other apps to read its quota, and [its terms](https://antigravity.google/terms) treat using Antigravity sign-in tokens in other tools as grounds for suspension.
+Antigravity has no website QuotaLens can read, and [its terms](https://antigravity.google/terms) treat using its sign-in tokens in other tools as grounds for suspension. Instead, a small script on your server shares the quota that the official CLI prints. See [companion/README.md](companion/README.md).
 
 ### Privacy and risk
 
@@ -42,6 +42,7 @@ flutter run
 flutter analyze
 flutter test
 flutter build apk --release
+python -m unittest discover -s companion
 
 ```
 
@@ -53,5 +54,6 @@ flutter build apk --release
 | `lib/sync/` | Sign-in, usage parsing, and storage |
 | `android/` | Home-screen widgets, background refresh and notifications |
 
+| `companion/` | Antigravity script for your server |
 | `test/` | Unit and layout tests |
 | `quotalens_design_system.md` | Design tokens and component rules |

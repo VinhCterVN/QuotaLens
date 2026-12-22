@@ -175,7 +175,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                               subtitle: Text(
                                 webHosts.containsKey(service)
                                     ? 'Sign in on this phone'
-                                    : 'Manual quota tracking',
+                                    : 'Connect a server or record by hand',
                               ),
                               selected: selected.contains(service),
                               selectedColor: context.colors.onSurfaceVariant,
@@ -892,8 +892,8 @@ class SettingsPage extends ConsumerWidget {
                       title: const Text('Accounts'),
                       subtitle: Text(
                         state.connected
-                            ? '${state.web.accounts.length} signed in'
-                            : 'Sign in to Claude or ChatGPT',
+                            ? '${state.web.accounts.length} connected'
+                            : 'Connect your providers',
                       ),
                       trailing: const Icon(Icons.account_circle_outlined),
                       onTap: () => context.go('/providers'),
@@ -1136,6 +1136,34 @@ class WidgetGalleryPage extends ConsumerWidget {
                       },
                     ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Widget theme',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Text(
+                'Auto follows your phone’s dark mode.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<ThemeMode>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: ThemeMode.system, label: Text('Auto')),
+                  ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                  ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                ],
+                selected: {state.widgetTheme},
+                onSelectionChanged: (mode) => ref
+                    .read(trackerProvider.notifier)
+                    .update(state.copyWith(widgetTheme: mode.single)),
               ),
             ],
           ),

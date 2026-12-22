@@ -39,7 +39,7 @@ Future<void> syncLauncher(TrackerState state) async {
   try {
     await launcherChannel.invokeMethod<void>('update', {
       'sample': state.sample,
-      'theme': state.theme.name,
+      'theme': state.widgetTheme.name,
       'accent': state.accent,
       'connected': state.connected && !state.sample,
       'checkedAt': ?(state.sample
@@ -126,8 +126,8 @@ Future<void> publishQuotaNotifications(
           if (state.signInExpired(account))
             QuotaNotice(
               'web-auth/${account.key}/$day',
-              '${service.short} sign-in expired',
-              'Open QuotaLens to sign in to ${state.accountLabel(account)} again.',
+              '${service.short} connection expired',
+              'Open QuotaLens to connect ${state.accountLabel(account)} again.',
             ),
     ];
 
@@ -159,7 +159,7 @@ Future<void> runQuotaBackgroundJob() async {
     final repository = await QuotaRepository.open();
     await refreshWebUsage(
       repository,
-      readUsageHeadless,
+      readUsage,
       retentionDays: saved.retentionDays,
     );
 

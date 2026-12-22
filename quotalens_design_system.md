@@ -259,7 +259,7 @@ rounded:
 
 ## Motion & Micro-interaction
 
-Motion is crisp, purposeful, and honors `prefers-reduced-motion`. Interactive state changes complete in `120ms`, progress bar fills and accordion expansions decelerate smoothly over `240ms`, and bottom sheets enter over `280ms`. No decorative looping animations or pulsing status dots.
+Motion is crisp, purposeful, and honors `prefers-reduced-motion`. Interactive state changes complete in `120ms`, progress bar fills and accordion expansions decelerate smoothly over `240ms`, and bottom sheets enter over `280ms`. Pages slide a full screen width over `280ms`, pushing the previous page out; pages never fade. No decorative looping animations or pulsing status dots.
 
 ```yaml
 motion:

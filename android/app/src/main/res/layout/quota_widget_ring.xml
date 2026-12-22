@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@drawable/quota_widget_light"
+    android:background="@drawable/quota_widget_background"
     android:padding="10dp"
     android:gravity="center">
     <LinearLayout
@@ -24,7 +24,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="QuotaLens"
-        android:textColor="#20201E"
+        android:textColor="@color/quota_widget_text"
         android:textSize="13sp"
         android:fontFamily="sans-serif-medium"
         android:layout_marginStart="6dp" />
@@ -43,7 +43,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text=""
-        android:textColor="#20201E"
+        android:textColor="@color/quota_widget_text"
         android:textSize="12sp" />
     <Chronometer
         android:id="@+id/widget_timer"

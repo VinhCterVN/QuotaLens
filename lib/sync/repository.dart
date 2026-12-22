@@ -127,6 +127,10 @@ class QuotaRepository {
           for (final MapEntry(:key, :value) in accounts.entries)
             key: ?value.profile,
         },
+        'servers': {
+          for (final MapEntry(:key, :value) in accounts.entries)
+            key: ?value.server,
+        },
       }),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   });
@@ -146,12 +150,14 @@ class QuotaRepository {
     final json = jsonDecode(value) as Map<String, dynamic>;
     // Sign-ins saved before multi-account support have no profiles.
     final profiles = json['profiles'] as Map<String, dynamic>? ?? const {};
+    final servers = json['servers'] as Map<String, dynamic>? ?? const {};
     return {
       for (final entry
           in (json['accounts'] as Map<String, dynamic>? ?? const {}).entries)
         entry.key: WebAccount(
           connected: entry.value == 'connected',
           profile: profiles[entry.key] as String?,
+          server: servers[entry.key] as String?,
         ),
     };
   }

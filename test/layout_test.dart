@@ -99,6 +99,14 @@ void main() {
       expect(find.text('Save reading'), findsOneWidget);
       Navigator.of(tester.element(find.text('Save reading'))).pop();
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect server'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'http://vps.test');
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Paste the whole link'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Server link'))).pop();
+      await tester.pumpAndSettle();
       router.go('/alerts');
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Add threshold rule'));

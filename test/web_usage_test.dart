@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quotalens/quota.dart';
 import 'package:quotalens/sync/model.dart';
+import 'package:quotalens/sync/server.dart';
 import 'package:quotalens/sync/web.dart';
 
 void main() {
@@ -100,6 +101,64 @@ void main() {
     expect(state.accountHistory(work, now).single.account, work);
     final chosen = state.copyWith(widgetAccounts: ['claude/home', 'gone']);
     expect(chosen.launcherAccounts, [home]);
+  });
+
+  test('a server reading keeps its own time and leads with Gemini', () {
+    List<QuotaSnapshot> read(Object? usage) => parseWebUsage(
+      QuotaService.antigravity,
+      jsonEncode({'account': 'vps.test', 'label': 'vps.test', 'usage': usage}),
+      now,
+    );
+    final rows = read({
+      'capturedAt': '2026-12-22T09:30:00.5+00:00',
+      'plan': 'Pro',
+      'buckets': {
+        '3p-5h': {'remaining': 0},
+        '3p-weekly': {'remaining': 1},
+        'gemini-5h': {'remaining': 0.5, 'resetsAt': '2026-12-22T18:29:34Z'},
+        'gemini-weekly': {'remaining': 0.79},
+        'mystery': {'remaining': 0.1},
+      },
+    });
+    expect(rows, hasLength(4));
+    expect(rows.first.capturedAt, DateTime.utc(2026, 12, 22, 9, 30, 0, 500));
+    expect(rows.first.plan, 'Pro');
+    const account = (service: QuotaService.antigravity, id: 'vps.test');
+    final state = TrackerState(
+      web: WebUsageView(
+        accounts: {account.key: const WebAccount(server: 'https://vps.test')},
+        readings: rows,
+      ),
+    );
+    final session = state.latest(account, QuotaBucket.session, now);
+    expect(session?.displayLabel, 'Gemini · 5-hour window');
+    expect(session?.remaining, 50);
+    expect(state.latest(account, QuotaBucket.weekly, now)?.remaining, 79);
+    expect(() => read({'buckets': {}}), throwsA(isA<WebUsageFailure>()));
+  });
+
+  test('server links need HTTPS and a token', () {
+    final token = 'a' * 43;
+    expect(parseServerLink(' https://vps.test/q#$token\n')?.fragment, token);
+    for (final bad in [
+      'http://vps.test#$token',
+      'https://vps.test',
+      'https://me@vps.test#$token',
+      'https://vps.test#short',
+      token,
+    ]) {
+      expect(parseServerLink(bad), isNull, reason: bad);
+    }
+  });
+
+  test('servers are separate accounts', () {
+    final accounts = <String, WebAccount>{};
+    const service = QuotaService.antigravity;
+    linkAccount(accounts, service, 'antigravity/a', null, 'https://a#1');
+    linkAccount(accounts, service, 'antigravity/b', null, 'https://b#1');
+    linkAccount(accounts, service, 'antigravity/a', null, 'https://a#2');
+    expect(accounts.keys, ['antigravity/a', 'antigravity/b']);
+    expect(accounts['antigravity/a']?.server, 'https://a#2');
   });
 
   test('a session holds one account per provider', () {

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'design.dart';
 import 'quota.dart';
 import 'sync/model.dart';
+import 'sync/server.dart';
 import 'sync/web.dart';
 
 String accountPath(String tab, QuotaAccount account) => Uri(
@@ -16,6 +17,106 @@ String signInPath(QuotaService service, [String? account]) => Uri(
   path: '/sign-in/${service.name}',
   queryParameters: account == null ? null : {'account': account},
 ).toString();
+
+/// Opens whatever connects [service]: its website, or the user's own server.
+Future<void> connectAccount(
+  BuildContext context,
+  QuotaService service, [
+  String? account,
+]) => webHosts.containsKey(service)
+    ? context.push<void>(signInPath(service, account))
+    : showQuotaSheet<void>(context, (_) => const _ServerForm());
+
+String connectLabel(QuotaService service, {bool another = false}) =>
+    webHosts.containsKey(service)
+    ? (another ? 'Add account' : 'Sign in')
+    : (another ? 'Add server' : 'Connect server');
+
+class _ServerForm extends ConsumerStatefulWidget {
+  const _ServerForm();
+  @override
+  ConsumerState<_ServerForm> createState() => _ServerFormState();
+}
+
+class _ServerFormState extends ConsumerState<_ServerForm> {
+  final link = TextEditingController();
+  bool busy = false;
+  String? problem;
+
+  @override
+  void dispose() {
+    link.dispose();
+    super.dispose();
+  }
+
+  Future<void> connect() async {
+    final server = parseServerLink(link.text);
+    if (server == null) {
+      setState(() => problem = 'Paste the whole link: https://address#token');
+      return;
+    }
+    setState(() {
+      busy = true;
+      problem = null;
+    });
+    final web = ref.read(webUsageProvider.notifier);
+    try {
+      final raw = await readServer(server);
+      await web.connect(QuotaService.antigravity, raw, null, '$server');
+      if (mounted) Navigator.pop(context);
+    } on WebUsageFailure catch (failure) {
+      if (mounted) setState(() => problem = failure.message);
+    } on Exception {
+      if (mounted) setState(() => problem = 'Could not save this server.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: EdgeInsets.fromLTRB(
+      20,
+      0,
+      20,
+      24 + MediaQuery.viewInsetsOf(context).bottom,
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Connect your server',
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Run the QuotaLens companion next to the Antigravity CLI, then paste the link it prints. Setup steps are in companion/README.md.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: link,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.url,
+          onSubmitted: busy ? null : (_) => connect(),
+          decoration: InputDecoration(
+            labelText: 'Server link',
+            hintText: 'https://quota.example.com#…',
+            errorText: problem,
+            errorMaxLines: 3,
+          ),
+        ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: busy ? null : connect,
+          child: Text(busy ? 'Connecting…' : 'Connect'),
+        ),
+      ],
+    ),
+  );
+}
 
 /// The provider's own logo.
 class ProviderLogo extends StatelessWidget {
@@ -42,6 +143,8 @@ Future<void> _signOut(
   QuotaAccount account,
 ) async {
   final controller = ref.read(webUsageProvider.notifier);
+  final server = state.web.accounts[account.key]?.server != null;
+  final action = server ? 'Disconnect' : 'Sign out';
   final ended = controller.sharing(account.key);
   final names = [
     for (final item in QuotaService.values.expand(state.accountsFor))
@@ -51,9 +154,11 @@ Future<void> _signOut(
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Sign out?'),
+      title: Text('$action?'),
       content: Text(
-        'This signs QuotaLens out of $names. Saved history stays on this phone.',
+        server
+            ? 'This removes ${state.accountLabel(account)} from this phone. Saved history stays.'
+            : 'This signs QuotaLens out of $names. Saved history stays on this phone.',
       ),
       actions: [
         TextButton(
@@ -62,7 +167,7 @@ Future<void> _signOut(
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('Sign out'),
+          child: Text(action),
         ),
       ],
     ),
@@ -87,11 +192,13 @@ class AccountPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(trackerViewProvider);
     final service = account.service;
-    final canSignIn = webHosts.containsKey(service);
+    final website = webHosts.containsKey(service);
     final signedIn = account.id != null;
     final expired = state.signInExpired(account);
     final problem = expired
-        ? 'Your sign-in expired. Sign in again to update.'
+        ? (website
+              ? 'Your sign-in expired. Sign in again to update.'
+              : 'The server refused the saved link. Paste a new one.')
         : state.web.messages[account.key];
     return Panel(
       child: Column(
@@ -105,49 +212,48 @@ class AccountPanel extends ConsumerWidget {
           Text(
             problem ??
                 (signedIn
-                    ? 'Signed in on this phone'
-                    : canSignIn
+                    ? (website
+                          ? 'Signed in on this phone'
+                          : 'Shows the last quota saved on this server. It changes when you use agy there.')
+                    : website
                     ? 'Sign in to read your limits automatically.'
-                    : 'Google does not let other apps read Antigravity quota, and signing in through one can get your Antigravity access suspended. Record your readings here instead.'),
+                    : 'Connect a server that runs the Antigravity CLI, or record readings by hand.'),
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: problem == null ? null : context.tone(Tone.critical).$1,
             ),
           ),
-          if (canSignIn) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (signedIn && !expired)
-                  FilledButton.tonal(
-                    onPressed: () => refreshQuotas(ref),
-                    child: const Text('Refresh'),
-                  ),
-                if (problem != null)
-                  FilledButton(
-                    onPressed: () =>
-                        context.push(signInPath(service, account.id)),
-                    child: const Text('Sign in again'),
-                  ),
-                if (!signedIn)
-                  FilledButton(
-                    onPressed: () => context.push(signInPath(service)),
-                    child: const Text('Sign in'),
-                  ),
-                if (signedIn) ...[
-                  OutlinedButton(
-                    onPressed: () => context.push(signInPath(service)),
-                    child: const Text('Add account'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => _signOut(context, ref, state, account),
-                    child: const Text('Sign out'),
-                  ),
-                ],
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (signedIn && !expired)
+                FilledButton.tonal(
+                  onPressed: () => refreshQuotas(ref),
+                  child: const Text('Refresh'),
+                ),
+              if (problem != null)
+                FilledButton(
+                  onPressed: () => connectAccount(context, service, account.id),
+                  child: Text(website ? 'Sign in again' : 'Paste new link'),
+                ),
+              if (!signedIn)
+                FilledButton(
+                  onPressed: () => connectAccount(context, service),
+                  child: Text(connectLabel(service)),
+                ),
+              if (signedIn) ...[
+                OutlinedButton(
+                  onPressed: () => connectAccount(context, service),
+                  child: Text(connectLabel(service, another: true)),
+                ),
+                OutlinedButton(
+                  onPressed: () => _signOut(context, ref, state, account),
+                  child: Text(website ? 'Sign out' : 'Disconnect'),
+                ),
               ],
-            ),
-          ],
+            ],
+          ),
         ],
       ),
     );

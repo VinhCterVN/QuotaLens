@@ -142,6 +142,7 @@ class TrackerState {
     this.sample = false,
     this.sampleSince,
     this.theme = ThemeMode.system,
+    this.widgetTheme = ThemeMode.system,
     this.accent = 0,
     this.compact = false,
     this.services = QuotaService.values,
@@ -159,6 +160,9 @@ class TrackerState {
   final bool sample;
   final DateTime? sampleSince;
   final ThemeMode theme;
+
+  /// Widgets sit on the launcher, so by default they follow the phone.
+  final ThemeMode widgetTheme;
   final int accent;
   final bool compact;
   final List<QuotaService> services;
@@ -177,6 +181,7 @@ class TrackerState {
     bool? sample,
     DateTime? sampleSince,
     ThemeMode? theme,
+    ThemeMode? widgetTheme,
     int? accent,
     bool? compact,
     List<QuotaService>? services,
@@ -193,6 +198,7 @@ class TrackerState {
     sample: sample ?? this.sample,
     sampleSince: sampleSince ?? this.sampleSince,
     theme: theme ?? this.theme,
+    widgetTheme: widgetTheme ?? this.widgetTheme,
     accent: accent ?? this.accent,
     compact: compact ?? this.compact,
     services: services ?? this.services,
@@ -357,6 +363,7 @@ class TrackerState {
     'onboarded': onboarded,
     'sample': sample,
     'theme': theme.name,
+    'widgetTheme': widgetTheme.name,
     'accent': accent,
     'compact': compact,
     'services': services.map((service) => service.name).toList(),
@@ -377,6 +384,9 @@ class TrackerState {
       onboarded: json['onboarded'] == true,
       sample: json['sample'] == true,
       theme: ThemeMode.values.byName(json['theme'] as String? ?? 'system'),
+      widgetTheme: ThemeMode.values.byName(
+        json['widgetTheme'] as String? ?? 'system',
+      ),
       accent: (json['accent'] as int? ?? 0).clamp(0, 2),
       compact: json['compact'] == true,
       services:

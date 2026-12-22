@@ -63,7 +63,9 @@ open class QuotaWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val placed = providers.associateWith { manager.getAppWidgetIds(ComponentName(context, it.first)) }
             if (placed.values.all { it.isEmpty() }) return
-            val renderer = Renderer(context, snapshot(context))
+                        val data = snapshot(context)
+            val light = Renderer(context, data, false)
+            val dark = Renderer(context, data, true)
             val portrait = context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
             for ((provider, ids) in placed) for ((index, id) in ids.sorted().withIndex()) {
                 val options = manager.getAppWidgetOptions(id)
@@ -72,9 +74,20 @@ open class QuotaWidget : AppWidgetProvider() {
                     else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, provider.second)
                 val height = size(if (portrait) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT
                     else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, provider.third)
-                manager.updateAppWidget(id, renderer.render(width, height, index))
+                manager.updateAppWidget(id, when (data.optString("theme")) {
+                    "light" -> light.render(width, height, index)
+                    "dark" -> dark.render(width, height, index)
+                    // Carries both; the launcher shows the one that matches the phone, even while
+                    // this app is not running.
+                    else -> RemoteViews(context.packageName, R.layout.quota_widget_auto).apply {
+                        removeAllViews(R.id.widget_light)
+                        addView(R.id.widget_light, light.render(width, height, index))
+                        removeAllViews(R.id.widget_dark)
+                        addView(R.id.widget_dark, dark.render(width, height, index))
+                    }
+                })
             }
-            renderer.nextReset()?.let { reset ->
+            light.nextReset()?.let { reset ->
                 context.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC, reset + 2_000,
                     PendingIntent.getBroadcast(context, 612, Intent(context, QuotaRefreshReceiver::class.java), FLAGS))
             }
@@ -99,16 +112,15 @@ open class QuotaWidget : AppWidgetProvider() {
         val trend = json.optJSONArray("trend")?.let { list -> List(list.length()) { list.optInt(it) } }.orEmpty()
     }
 
-    private class Renderer(private val context: Context, private val snapshot: JSONObject) {
+    private class Renderer(
+        private val context: Context,
+        private val snapshot: JSONObject,
+        private val dark: Boolean,
+    ) {
         private val now = System.currentTimeMillis()
         private val accounts = snapshot.optJSONArray("accounts")
             ?.let { list -> (0 until list.length()).mapNotNull(list::optJSONObject).map { Account(it, now) } }.orEmpty()
-        private val dark = when (snapshot.optString("theme")) {
-            "dark" -> true
-            "light" -> false
-            else -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                Configuration.UI_MODE_NIGHT_YES
-        }
+        
         private val text = pick(0xfff5f3ee, 0xff20201e)
         private val muted = pick(0xffb5b3ac, 0xff575651)
         private val track = pick(0xff30302d, 0xffe9e6dd)

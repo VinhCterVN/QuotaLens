@@ -69,14 +69,9 @@ const tabs = [
   ('/settings', 'Settings', Icons.settings_outlined, Icons.settings),
 ];
 
-Offset tabSlideOffset(int current, int destination) => Offset(
-  destination > current
-      ? .18
-      : destination < current
-      ? -.18
-      : 0,
-  0,
-);
+/// Screen widths a tab travels: from the right (1), the left (-1) or not at all.
+double tabSlide(int current, int destination) =>
+    (destination - current).sign.toDouble();
 
 class MainApp extends ConsumerStatefulWidget {
   const MainApp({super.key});
@@ -90,6 +85,9 @@ class _MainAppState extends ConsumerState<MainApp> {
   late final AppLifecycleListener lifecycle;
   int activeIndex = 0;
 
+  /// Where the newest page came from; the page it covers leaves the other way.
+  double direction = 1;
+
   @override
   void initState() {
     super.initState();
@@ -98,27 +96,36 @@ class _MainAppState extends ConsumerState<MainApp> {
           ? '/overview'
           : '/onboarding',
       routes: [
-        GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingPage()),
+        GoRoute(
+          path: '/onboarding',
+          pageBuilder: (_, state) => _slidePage(state, const OnboardingPage()),
+        ),
         ShellRoute(
-          builder: (context, state, child) {
+          pageBuilder: (context, state, child) {
             final path = state.uri.path;
             final index = tabs.indexWhere((tab) => path.startsWith(tab.$1));
-            return _TabShell(index: index, child: child);
+            return _slidePage(state, _TabShell(index: index, child: child));
           },
           routes: [
             for (final (index, tab) in tabs.indexed)
               GoRoute(
                 path: tab.$1,
                 pageBuilder: (context, state) {
-                  final offset = tabSlideOffset(activeIndex, index);
+                  final from = tabSlide(activeIndex, index);
                   activeIndex = index;
+                  direction = from == 0 ? 1 : from;
                   final page = switch (index) {
                     0 => const OverviewPage(),
                     1 => const AnalyticsPage(),
                     2 => const ProvidersPage(),
                     _ => const SettingsPage(),
                   };
-                  return _motionPage(state, page, offset);
+                  return _slidePage(
+                    state,
+                    page,
+                    from: from,
+                    direction: () => direction,
+                  );
                 },
                 routes: [
                   if (index == 0 || index == 2)
@@ -131,7 +138,8 @@ class _MainAppState extends ConsumerState<MainApp> {
                                   value.name == state.pathParameters['service'],
                             )
                             .firstOrNull;
-                        return _motionPage(
+                        direction = 1;
+                        return _slidePage(
                           state,
                           service == null
                               ? const Center(
@@ -141,7 +149,7 @@ class _MainAppState extends ConsumerState<MainApp> {
                                   service,
                                   account: state.uri.queryParameters['account'],
                                 ),
-                          const Offset(.09, 0),
+                          direction: () => direction,
                         );
                       },
                     ),
@@ -151,21 +159,16 @@ class _MainAppState extends ConsumerState<MainApp> {
         ),
         GoRoute(
           path: '/alerts',
-          pageBuilder: (_, state) =>
-              _motionPage(state, const AlertsPage(), const Offset(.12, 0)),
+          pageBuilder: (_, state) => _slidePage(state, const AlertsPage()),
         ),
         GoRoute(
           path: '/activity',
-          pageBuilder: (_, state) =>
-              _motionPage(state, const ActivityPage(), const Offset(.12, 0)),
+          pageBuilder: (_, state) => _slidePage(state, const ActivityPage()),
         ),
         GoRoute(
           path: '/widgets',
-          pageBuilder: (_, state) => _motionPage(
-            state,
-            const WidgetGalleryPage(),
-            const Offset(.12, 0),
-          ),
+          pageBuilder: (_, state) =>
+              _slidePage(state, const WidgetGalleryPage()),
         ),
         GoRoute(
           path: '/sign-in/:service',
@@ -175,13 +178,12 @@ class _MainAppState extends ConsumerState<MainApp> {
               )
               ? null
               : '/providers',
-          pageBuilder: (_, state) => _motionPage(
+          pageBuilder: (_, state) => _slidePage(
             state,
             SignInPage(
               QuotaService.values.byName(state.pathParameters['service']!),
               account: state.uri.queryParameters['account'],
             ),
-            const Offset(.12, 0),
           ),
         ),
       ],
@@ -230,26 +232,40 @@ class _MainAppState extends ConsumerState<MainApp> {
   }
 }
 
-Page<void> _motionPage(GoRouterState state, Widget child, Offset offset) =>
-    CustomTransitionPage<void>(
-      key: state.pageKey,
-      child: child,
-      transitionDuration: motionDuration,
-      reverseTransitionDuration: motionDuration,
-      transitionsBuilder: (context, animation, secondary, child) {
-        if (MediaQuery.disableAnimationsOf(context)) {
-          return HeroMode(enabled: false, child: child);
-        }
-        final curved = animation.drive(CurveTween(curve: motionCurve));
-        return FadeTransition(
-          opacity: curved,
-          child: SlideTransition(
-            position: curved.drive(Tween(begin: offset, end: Offset.zero)),
-            child: child,
-          ),
-        );
-      },
+/// Pages move side by side like film frames: the new one pushes the old one out.
+Page<void> _slidePage(
+  GoRouterState state,
+  Widget child, {
+  double from = 1,
+  double Function()? direction,
+}) => CustomTransitionPage<void>(
+  key: state.pageKey,
+  child: child,
+  transitionDuration: motionDuration,
+  reverseTransitionDuration: motionDuration,
+  transitionsBuilder: (context, animation, secondary, child) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return HeroMode(enabled: false, child: child);
+    }
+    final curve = CurveTween(curve: motionCurve);
+    return SlideTransition(
+      position: animation
+          .drive(curve)
+          .drive(Tween(begin: Offset(from, 0), end: Offset.zero)),
+      child: SlideTransition(
+        position: secondary
+            .drive(curve)
+            .drive(
+              Tween(
+                begin: Offset.zero,
+                end: Offset(-(direction?.call() ?? 1), 0),
+              ),
+            ),
+        child: child,
+      ),
     );
+  },
+);
 
 class _TabShell extends StatelessWidget {
   const _TabShell({required this.index, required this.child});
