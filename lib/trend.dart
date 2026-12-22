@@ -319,6 +319,8 @@ class _ChartPanelState extends State<ChartPanel> {
 
   @override
   Widget build(BuildContext context) => Panel(
+    // The 48 px buttons already add 6 above and below the heading.
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
     child: ListenableBuilder(
       listenable: zoom,
       builder: (context, _) => Column(
@@ -327,9 +329,22 @@ class _ChartPanelState extends State<ChartPanel> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  widget.title,
-                  style: Theme.of(context).textTheme.titleMedium,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(
+                      widget.subtitle,
+                      maxLines: widget.subtitleLines,
+                      overflow: widget.subtitleLines == null
+                          ? null
+                          : TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                 ),
               ),
               if (zoom.active)
@@ -337,7 +352,10 @@ class _ChartPanelState extends State<ChartPanel> {
                   tooltip: 'Reset zoom',
                   onPressed: zoom.reset,
                   icon: const Icon(Icons.zoom_out_map, size: 21),
-                ),
+                )
+              else
+                // Keeps the text from rewrapping when a pinch starts.
+                const SizedBox(width: 48),
               IconButton(
                 tooltip: widget.onExpand == null
                     ? 'Close chart'
@@ -350,15 +368,7 @@ class _ChartPanelState extends State<ChartPanel> {
               ),
             ],
           ),
-          Text(
-            widget.subtitle,
-            maxLines: widget.subtitleLines,
-            overflow: widget.subtitleLines == null
-                ? null
-                : TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           widget.builder(context, zoom),
         ],
       ),

@@ -451,7 +451,8 @@ class Filters extends StatelessWidget {
             child: OutlinedButton(
               onPressed: () => onSelected(index),
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(48, 48),
+                // Drawn at 36; the default tap target still pads touches to 48.
+                minimumSize: const Size(48, 36),
                 padding: const EdgeInsets.symmetric(horizontal: 15),
                 foregroundColor: selected == index
                     ? context.colors.onPrimaryContainer
@@ -681,7 +682,8 @@ class PickerPill extends StatelessWidget {
     child: OutlinedButton(
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(48, 48),
+        // Drawn at 36; the default tap target still pads touches to 48.
+        minimumSize: const Size(48, 36),
         padding: const EdgeInsets.only(left: 12, right: 8),
         foregroundColor: context.colors.onSurface,
         backgroundColor: context.colors.surface,
