@@ -410,6 +410,14 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage> {
             .read(trackerProvider.notifier)
             .update(current.copyWith(flippedLines: flipped));
       },
+      onColor: (line, slot) {
+        final current = ref.read(trackerProvider);
+        ref
+            .read(trackerProvider.notifier)
+            .update(
+              current.copyWith(lineColors: {...current.lineColors, line: slot}),
+            );
+      },
     );
     return Column(
       children: [

@@ -17,6 +17,7 @@ class CombinedChart extends StatefulWidget {
     required this.start,
     required this.end,
     required this.onToggle,
+    required this.onColor,
     this.onExpand,
     this.height = 160,
   });
@@ -24,6 +25,7 @@ class CombinedChart extends StatefulWidget {
   final List<QuotaAccount> accounts;
   final DateTime now, start, end;
   final ValueChanged<String> onToggle;
+  final void Function(String line, int slot) onColor;
 
   /// Null in the popup.
   final VoidCallback? onExpand;
@@ -37,6 +39,26 @@ class _CombinedChartState extends State<CombinedChart> {
   /// Where the finger is on the time axis, from 0 to 1.
   double? touch;
 
+  Future<void> pickColor(
+    QuotaAccount account,
+    QuotaBucket bucket,
+    int current,
+  ) async {
+    final slot = await pickOption(
+      context,
+      title: '${widget.state.accountTitle(account)} ${bucket.label} line color',
+      options: seriesNames,
+      selected: current,
+      leading: (index) =>
+          CircleAvatar(radius: 10, backgroundColor: context.series(index)),
+    );
+    if (slot == null || !mounted) return;
+    final line = chartLineKey(account, bucket);
+    widget.onColor(line, slot);
+    // A colour chosen for a hidden line is meant to be seen.
+    if (!widget.state.showsLine(account, bucket)) widget.onToggle(line);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -44,6 +66,8 @@ class _CombinedChartState extends State<CombinedChart> {
     final all = [
       for (final service in QuotaService.values) ...state.accountsFor(service),
     ];
+    int slot(QuotaAccount account, QuotaBucket bucket) =>
+        state.lineColors[chartLineKey(account, bucket)] ?? all.indexOf(account);
     final readings = {
       for (final account in widget.accounts)
         account: chartReadings(
@@ -67,7 +91,7 @@ class _CombinedChartState extends State<CombinedChart> {
                 for (final item in readings[account]!)
                   if (item.bucket == bucket) item,
               ],
-              context.series(all.indexOf(account)),
+              context.series(slot(account, bucket)),
               dashed: bucket == QuotaBucket.weekly,
             ),
     ];
@@ -158,11 +182,13 @@ class _CombinedChartState extends State<CombinedChart> {
                           '${state.accountTitle(account)} ${bucket.label} line',
                       width: cell,
                       percent: percent(account, bucket),
-                      color: context.series(all.indexOf(account)),
+                      color: context.series(slot(account, bucket)),
                       dashed: bucket == QuotaBucket.weekly,
                       on: state.showsLine(account, bucket),
                       onTap: () =>
                           widget.onToggle(chartLineKey(account, bucket)),
+                      onLongPress: () =>
+                          pickColor(account, bucket, slot(account, bucket)),
                     ),
                   ),
               ],
@@ -182,25 +208,28 @@ class _LineToggle extends StatelessWidget {
     required this.dashed,
     required this.on,
     required this.onTap,
+    required this.onLongPress,
   });
   final String label;
   final double width;
   final int? percent;
   final Color color;
   final bool dashed, on;
-  final VoidCallback onTap;
+  final VoidCallback onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
     toggled: on,
     label: label,
+    onLongPressHint: 'Choose line color',
     child: Material(
       color: on ? context.colors.surfaceContainer : Colors.transparent,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: SizedBox(
           width: width,
           height: 48,

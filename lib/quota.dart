@@ -166,6 +166,7 @@ class TrackerState {
     this.titleWeight = 800,
     this.showForecast = true,
     this.flippedLines = const [],
+    this.lineColors = const {},
     this.services = QuotaService.values,
     this.readings = const [],
     this.rules = defaultRules,
@@ -200,6 +201,9 @@ class TrackerState {
   /// Combined chart lines switched away from their default, which is session
   /// on and weekly off, so accounts added later still show up.
   final List<String> flippedLines;
+
+  /// Chosen combined chart colours, as chart colour slots by line key.
+  final Map<String, int> lineColors;
   final List<QuotaService> services;
   final List<QuotaReading> readings;
   final List<QuotaRule> rules;
@@ -225,6 +229,7 @@ class TrackerState {
     int? titleWeight,
     bool? showForecast,
     List<String>? flippedLines,
+    Map<String, int>? lineColors,
     List<QuotaService>? services,
     List<QuotaReading>? readings,
     List<QuotaRule>? rules,
@@ -248,6 +253,7 @@ class TrackerState {
     titleWeight: titleWeight ?? this.titleWeight,
     showForecast: showForecast ?? this.showForecast,
     flippedLines: flippedLines ?? this.flippedLines,
+    lineColors: lineColors ?? this.lineColors,
     services: services ?? this.services,
     readings: readings ?? this.readings,
     rules: rules ?? this.rules,
@@ -423,6 +429,7 @@ class TrackerState {
     'titleWeight': titleWeight,
     'showForecast': showForecast,
     'flippedLines': flippedLines,
+    'lineColors': lineColors,
     'services': services.map((service) => service.name).toList(),
     if (includeReadings)
       'readings': readings.map((reading) => reading.toJson()).toList(),
@@ -454,6 +461,11 @@ class TrackerState {
       titleWeight: (json['titleWeight'] as int? ?? 800).clamp(600, 800),
       showForecast: json['showForecast'] != false,
       flippedLines: (json['flippedLines'] as List?)?.cast<String>() ?? const [],
+      lineColors: {
+        for (final MapEntry(:key, :value)
+            in (json['lineColors'] as Map<String, dynamic>? ?? {}).entries)
+          key: (value as int).clamp(0, 7),
+      },
       services:
           (json['services'] as List?)
               ?.cast<String>()

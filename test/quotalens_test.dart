@@ -186,6 +186,65 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('holding a combined chart value picks its line color', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 2000);
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final prefs = await preferences(
+      const TrackerState(onboarded: true, sample: true),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [preferencesProvider.overrideWithValue(prefs)],
+        child: const MainApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analytics').last);
+    await tester.pumpAndSettle();
+    List<ChartLine> lines() =>
+        tester.widget<LineChart>(find.byType(LineChart)).lines;
+    final before = [for (final line in lines()) line.color];
+    final green = tester.element(find.byType(LineChart)).series(5);
+    Future<void> hold(String line) async {
+      await tester.longPress(find.bySemanticsLabel(RegExp('^$line line')));
+      await tester.pumpAndSettle();
+    }
+
+    // Closing the picker changes nothing.
+    await hold('Claude Session');
+    expect(find.text('Claude Session line color'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pumpAndSettle();
+    expect([for (final line in lines()) line.color], before);
+
+    await hold('Claude Session');
+    await tester.tap(find.text('Green'));
+    await tester.pumpAndSettle();
+    expect(
+      [for (final line in lines()) line.color],
+      [green, ...before.skip(1)],
+    );
+
+    // A hidden line shows up in its new color; the session line keeps its own.
+    await hold('Claude Weekly');
+    await tester.tap(find.text('Red'));
+    await tester.pumpAndSettle();
+    expect(lines().map((line) => line.dashed), [false, true, false, false]);
+    expect(lines().first.color, green);
+    final saved = TrackerState.decode(prefs.getString(Tracker.storageKey));
+    expect(saved.lineColors, {
+      'claude/manual:session': 5,
+      'claude/manual:weekly': 7,
+    });
+    expect(saved.flippedLines, ['claude/manual:weekly']);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('charts zoom and drag with two fingers and open in a popup', (
     tester,
   ) async {
@@ -273,6 +332,16 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(tester.widget<LineChart>(chart.last).lines.length, lines - 1);
+    // The colour picker opens over the popup and brings the line back.
+    await tester.longPress(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Green'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<LineChart>(chart.last).lines.length, lines);
+    expect(
+      tester.widget<LineChart>(chart.last).lines.first.color,
+      tester.element(chart.last).series(5),
+    );
     await tester.ensureVisible(find.byTooltip('Close chart'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close chart'));
