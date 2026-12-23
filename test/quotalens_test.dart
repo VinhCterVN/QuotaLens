@@ -414,16 +414,19 @@ void main() {
       weeklyColor: 2,
       titleWeight: 700,
       showForecast: false,
+      showRingTrack: false,
     );
     final restored = TrackerState.decode(chosen.encode());
     expect(restored.overviewChart, OverviewChart.doubleRing);
     expect((restored.sessionColor, restored.weeklyColor), (6, 2));
     expect(restored.titleWeight, 700);
     expect(restored.showForecast, isFalse);
+    expect(restored.showRingTrack, isFalse);
     final old = TrackerState.decode('{"onboarded":true}');
     expect((old.overviewChart, old.titleWeight), (OverviewChart.bars, 800));
     expect((old.sessionColor, old.weeklyColor), (0, 1));
     expect(old.showForecast, isTrue);
+    expect(old.showRingTrack, isTrue);
     expect(
       quotaTheme(Brightness.light, 0, 700).textTheme.headlineSmall?.fontWeight,
       FontWeight.w700,

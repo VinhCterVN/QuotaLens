@@ -442,6 +442,8 @@ class _OverviewPageState extends ConsumerState<OverviewPage> {
                             ? 'Quota left'
                             : '${lowest.bucket.label} left${owner(lowest)}',
                         ring: lowest?.remaining,
+                        ringLogo: lowest?.service,
+                        ringTrack: state.showRingTrack,
                         onTap: lowest == null
                             ? null
                             : () => context.push(
@@ -521,12 +523,16 @@ class _Highlight extends StatelessWidget {
     required this.label,
     required this.subtitle,
     this.ring,
+    this.ringLogo,
+    this.ringTrack = true,
     this.onTap,
   });
   final String badge, value, label, subtitle;
   final IconData icon;
   final Tone tone;
   final int? ring;
+  final QuotaService? ringLogo;
+  final bool ringTrack;
   final VoidCallback? onTap;
 
   @override
@@ -576,7 +582,14 @@ class _Highlight extends StatelessWidget {
             if (ring != null)
               SizedBox.square(
                 dimension: 36,
-                child: Meter(ring, height: 4, ring: true),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Meter(ring, height: 4, ring: true, track: ringTrack),
+                    if (ringLogo != null)
+                      Center(child: ProviderLogo(ringLogo!, size: 18)),
+                  ],
+                ),
               ),
           ],
         ),
@@ -875,7 +888,7 @@ class QuotaChart extends StatelessWidget {
         OverviewChart.bars => QuotaMetric(label, reading, now, compact: true),
         OverviewChart.rings => Column(
           children: [
-            QuotaRing(percent, size: 80),
+            QuotaRing(percent, size: 80, track: state.showRingTrack),
             const SizedBox(height: 8),
             Text(
               label,
@@ -920,6 +933,7 @@ class QuotaChart extends StatelessWidget {
               inner: currentPercent(weekly, now),
               outerColor: sessionColor,
               innerColor: weeklyColor,
+              track: state.showRingTrack,
             ),
           ),
           const SizedBox(width: 16),

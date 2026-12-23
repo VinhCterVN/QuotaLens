@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:quotalens/accounts.dart';
 import 'package:quotalens/design.dart';
 import 'package:quotalens/main.dart';
 import 'package:quotalens/provider_pages.dart';
@@ -49,6 +50,50 @@ Future<void> _showEveryChart(WidgetTester tester, GoRouter router) async {
       router.go(path);
       await tester.pumpAndSettle();
       expect(find.byType(QuotaChart), findsWidgets);
+    }
+    if (chart case OverviewChart.rings || OverviewChart.doubleRing) {
+      Iterable<Color?> tracks() => tester
+          .widgetList<CircularProgressIndicator>(
+            find.descendant(
+              of: find.byType(QuotaChart),
+              matching: find.byType(CircularProgressIndicator),
+            ),
+          )
+          .map((ring) => ring.backgroundColor);
+      expect(tracks(), everyElement(isNot(Colors.transparent)));
+      await tester.tap(find.text('Ring track'));
+      await tester.pumpAndSettle();
+      expect(tracks(), hasLength(2));
+      expect(tracks(), everyElement(Colors.transparent));
+      await tester.tap(find.text('Ring track'));
+      await tester.pumpAndSettle();
+    }
+    if (chart == OverviewChart.bars) {
+      // The lowest quota card has the only ring on this overview.
+      await tester.tap(find.text('Ring track'));
+      await tester.pumpAndSettle();
+      router.go('/overview');
+      await tester.pumpAndSettle();
+      final ring = find.byType(CircularProgressIndicator);
+      expect(
+        tester.widget<CircularProgressIndicator>(ring).backgroundColor,
+        Colors.transparent,
+      );
+      expect(
+        tester.getCenter(ring),
+        within(
+          distance: 0.5,
+          from: tester.getCenter(
+            find.byWidgetPredicate(
+              (widget) => widget is ProviderLogo && widget.size == 18,
+            ),
+          ),
+        ),
+      );
+      router.go('/settings');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ring track'));
+      await tester.pumpAndSettle();
     }
     if (chart == OverviewChart.doubleRing) {
       await tester.tap(find.text('Weekly ring color'));

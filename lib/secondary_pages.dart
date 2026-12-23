@@ -962,6 +962,17 @@ class SettingsPage extends ConsumerWidget {
                         ),
                       ],
                     const Divider(),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Ring track'),
+                      subtitle: const Text(
+                        'Show the unfilled part of each ring',
+                      ),
+                      value: state.showRingTrack,
+                      onChanged: (value) =>
+                          tracker.update(state.copyWith(showRingTrack: value)),
+                    ),
+                    const Divider(),
                     _ChoiceTile(
                       title: 'Page title weight',
                       values: const {600, 700, 800},

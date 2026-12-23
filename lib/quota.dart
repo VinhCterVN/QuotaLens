@@ -163,6 +163,7 @@ class TrackerState {
     this.overviewChart = OverviewChart.bars,
     this.sessionColor = 0,
     this.weeklyColor = 1,
+    this.showRingTrack = true,
     this.titleWeight = 800,
     this.showForecast = true,
     this.flippedLines = const [],
@@ -191,6 +192,9 @@ class TrackerState {
 
   /// Double ring colours, as chart colour slots.
   final int sessionColor, weeklyColor;
+
+  /// Whether overview rings draw their unfilled part.
+  final bool showRingTrack;
 
   /// Font weight of page titles: 600, 700 or 800.
   final int titleWeight;
@@ -226,6 +230,7 @@ class TrackerState {
     OverviewChart? overviewChart,
     int? sessionColor,
     int? weeklyColor,
+    bool? showRingTrack,
     int? titleWeight,
     bool? showForecast,
     List<String>? flippedLines,
@@ -250,6 +255,7 @@ class TrackerState {
     overviewChart: overviewChart ?? this.overviewChart,
     sessionColor: sessionColor ?? this.sessionColor,
     weeklyColor: weeklyColor ?? this.weeklyColor,
+    showRingTrack: showRingTrack ?? this.showRingTrack,
     titleWeight: titleWeight ?? this.titleWeight,
     showForecast: showForecast ?? this.showForecast,
     flippedLines: flippedLines ?? this.flippedLines,
@@ -426,6 +432,7 @@ class TrackerState {
     'overviewChart': overviewChart.name,
     'sessionColor': sessionColor,
     'weeklyColor': weeklyColor,
+    'showRingTrack': showRingTrack,
     'titleWeight': titleWeight,
     'showForecast': showForecast,
     'flippedLines': flippedLines,
@@ -458,6 +465,7 @@ class TrackerState {
       ),
       sessionColor: (json['sessionColor'] as int? ?? 0).clamp(0, 7),
       weeklyColor: (json['weeklyColor'] as int? ?? 1).clamp(0, 7),
+      showRingTrack: json['showRingTrack'] != false,
       titleWeight: (json['titleWeight'] as int? ?? 800).clamp(600, 800),
       showForecast: json['showForecast'] != false,
       flippedLines: (json['flippedLines'] as List?)?.cast<String>() ?? const [],

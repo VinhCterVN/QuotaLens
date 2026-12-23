@@ -503,6 +503,7 @@ class Meter extends StatelessWidget {
     this.ring = false,
     this.color,
     this.cap = StrokeCap.round,
+    this.track = true,
   });
   final int? percent;
   final double height;
@@ -510,11 +511,16 @@ class Meter extends StatelessWidget {
   final Color? color;
   final StrokeCap cap;
 
+  /// Whether the unfilled part is drawn.
+  final bool track;
+
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
     final foreground = color ?? context.tone(quotaTone(percent)).$1;
-    final background = context.colors.surfaceContainerHigh;
+    final background = track
+        ? context.colors.surfaceContainerHigh
+        : Colors.transparent;
     return Semantics(
       value: percent == null ? 'Unavailable' : '$percent% remaining',
       child: TweenAnimationBuilder<double>(
@@ -548,11 +554,13 @@ class QuotaRing extends StatelessWidget {
     this.size = 128,
     this.caption,
     this.color,
+    this.track = true,
   });
   final int? percent;
   final double size;
   final String? caption;
   final Color? color;
+  final bool track;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
@@ -560,7 +568,13 @@ class QuotaRing extends StatelessWidget {
     child: Stack(
       fit: StackFit.expand,
       children: [
-        Meter(percent, height: size >= 100 ? 9 : 6, ring: true, color: color),
+        Meter(
+          percent,
+          height: size >= 100 ? 9 : 6,
+          ring: true,
+          color: color,
+          track: track,
+        ),
         Padding(
           padding: EdgeInsets.all(size >= 100 ? 18 : 9),
           child: FittedBox(
@@ -596,9 +610,11 @@ class DoubleRing extends StatelessWidget {
     required this.inner,
     required this.outerColor,
     required this.innerColor,
+    this.track = true,
   });
   final int? outer, inner;
   final Color outerColor, innerColor;
+  final bool track;
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
@@ -613,7 +629,7 @@ class DoubleRing extends StatelessWidget {
         ])
           Padding(
             padding: EdgeInsets.all(inset),
-            child: Meter(percent, ring: true, color: color),
+            child: Meter(percent, ring: true, color: color, track: track),
           ),
       ],
     ),
