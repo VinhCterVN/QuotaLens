@@ -7,7 +7,7 @@ agy on your server ──timer, status line──▶ antigravity.py save ──�
 QuotaLens on your phone ──HTTPS + token──▶ antigravity.py serve ──reads──┘
 ```
 
-The script never runs `agy` and never reads your Google sign-in. A systemd timer runs `agy usage` every 30 minutes and saves the result, and using `agy` on the server saves one too. **Refreshing the phone only fetches the last saved reading**, so it can be up to 30 minutes old. Read [Google's rules](#googles-rules) before you turn the timer on.
+The script never runs `agy` and never reads your Google sign-in. A systemd timer runs `agy usage` every 15 minutes and saves the result, and using `agy` on the server saves one too. **Refreshing the phone only fetches the last saved reading**, so it can be up to 15 minutes old. Read [Google's rules](#googles-rules) before you turn the timer on.
 
 ## Set up
 
@@ -69,7 +69,7 @@ Run these on the server, as the user that runs `agy`.
    sudo loginctl enable-linger "$USER"
    ```
 
-6. Save a reading every 30 minutes. Create `~/.config/systemd/user/quotalens-save.service`:
+6. Save a reading every 15 minutes. Create `~/.config/systemd/user/quotalens-save.service`:
 
    ```ini
    [Unit]
@@ -87,10 +87,10 @@ Run these on the server, as the user that runs `agy`.
 
    ```ini
    [Unit]
-   Description=Save Antigravity quota every 30 minutes
+   Description=Save Antigravity quota every 15 minutes
 
    [Timer]
-   OnCalendar=*:0/30
+   OnCalendar=*:0/15
    Persistent=true
 
    [Install]
