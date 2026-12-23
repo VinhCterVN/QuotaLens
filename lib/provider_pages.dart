@@ -206,19 +206,98 @@ class ProviderMark extends StatelessWidget {
   const ProviderMark(this.service, this.hero, {super.key});
   final QuotaService service;
 
-  /// Unique per screen: a provider can appear once per account.
-  final String hero;
+  /// Unique per screen; null inside a [_HeroPanel], which flies as a whole.
+  final String? hero;
 
   @override
-  Widget build(BuildContext context) => Hero(
-    tag: hero,
-    child: Material(
+  Widget build(BuildContext context) {
+    final mark = Material(
       borderRadius: BorderRadius.circular(15),
       color: context.colors.surfaceContainer,
       child: SizedBox.square(
         dimension: 40,
         child: Center(child: ProviderLogo(service)),
       ),
+    );
+    return hero == null ? mark : Hero(tag: hero!, child: mark);
+  }
+}
+
+/// A panel that grows into the panel with the same [tag] on the next page.
+class _HeroPanel extends StatefulWidget {
+  const _HeroPanel({
+    required this.tag,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.onTap,
+  });
+
+  /// Unique per screen: a provider can appear once per account.
+  final String tag;
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+
+  @override
+  State<_HeroPanel> createState() => _HeroPanelState();
+}
+
+class _HeroPanelState extends State<_HeroPanel> {
+  // Keeps the panel alive during a flight, so meters don't refill on landing.
+  final panel = GlobalKey();
+
+  static Widget _flight(
+    BuildContext context,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext from,
+    BuildContext to,
+  ) {
+    // The two contents differ in height, so each keeps its own and is clipped.
+    Widget content(BuildContext hero, Animation<double> opacity) {
+      final panel = (hero.widget as Hero).child as Panel;
+      return FadeTransition(
+        opacity: opacity,
+        child: OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: 0,
+          maxHeight: double.infinity,
+          child: Padding(padding: panel.padding, child: panel.child),
+        ),
+      );
+    }
+
+    // The animation runs backwards on the way back.
+    final push = direction == HeroFlightDirection.push;
+    return MediaQuery(
+      // Meters show their value at once instead of filling up again.
+      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      child: Panel(
+        padding: EdgeInsets.zero,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            content(push ? from : to, ReverseAnimation(animation)),
+            content(push ? to : from, animation),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Hero(
+    tag: widget.tag,
+    flightShuttleBuilder: _flight,
+    placeholderBuilder: (_, size, child) => SizedBox.fromSize(
+      size: size,
+      child: Offstage(child: child),
+    ),
+    child: Panel(
+      key: panel,
+      padding: widget.padding,
+      onTap: widget.onTap,
+      child: widget.child,
     ),
   );
 }
@@ -563,7 +642,8 @@ class _ProviderCard extends StatelessWidget {
         : quotaTone(lowestReading(state, account, now)?.remaining);
     final reset = session?.resetsAt;
     final padding = state.compact ? 12.0 : 16.0;
-    return Panel(
+    return _HeroPanel(
+      tag: 'overview/${account.key}',
       // The 48dp expander row already supplies most of the bottom space.
       padding: EdgeInsets.fromLTRB(
         padding,
@@ -578,7 +658,7 @@ class _ProviderCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ProviderMark(service, 'overview/${account.key}'),
+              ProviderMark(service, null),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1199,11 +1279,53 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
     final weekly = state.latest(account, QuotaBucket.weekly, now);
     final percent = currentPercent(session, now);
     final tone = quotaTone(percent);
-    final hero = GoRouterState.of(context).uri.path.startsWith('/providers')
-        ? 'providers'
-        : 'overview';
+    final fromProviders = GoRouterState.of(context).uri.path
+        .startsWith('/providers');
     final reset = session?.resetsAt;
     final snapshots = state.newestBuckets(account).values;
+    final summary = Column(
+      children: [
+        Row(
+          children: [
+            ProviderMark(
+              service,
+              fromProviders ? 'providers/${service.name}' : null,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Badge(
+                  session?.expiredAt(now) == true ? 'Stale' : statusLabel(tone),
+                  tone: tone,
+                  icon: statusIcon(tone),
+                ),
+              ),
+            ),
+            if (state.sample) const Badge('Sample Data'),
+          ],
+        ),
+        const SizedBox(height: 20),
+        QuotaRing(percent, caption: 'Session left'),
+        const SizedBox(height: 20),
+        Badge(
+          reset == null
+              ? 'Reset time unavailable'
+              : session!.expiredAt(now)
+              ? 'Reset window passed'
+              : 'Resets in ${countdown(reset, now)}',
+          tone: Tone.reset,
+          icon: Icons.autorenew,
+        ),
+        if (session != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Recorded ${age(session.recordedAt, now).toLowerCase()}',
+            style: mono(context),
+          ),
+        ],
+      ],
+    );
     return Column(
       children: [
         QuotaHeader(
@@ -1215,7 +1337,7 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
             if (context.canPop()) {
               context.pop();
             } else {
-              context.go('/$hero');
+              context.go(fromProviders ? '/providers' : '/overview');
             }
           }, asset: 'back'),
           actions: [
@@ -1239,55 +1361,13 @@ class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
                   onSelected: (index) =>
                       setState(() => selected = accounts[index].id),
                 ),
-              Panel(
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        ProviderMark(
-                          service,
-                          hero == 'providers'
-                              ? 'providers/${service.name}'
-                              : 'overview/${service.name}/${widget.account ?? 'manual'}',
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Badge(
-                              session?.expiredAt(now) == true
-                                  ? 'Stale'
-                                  : statusLabel(tone),
-                              tone: tone,
-                              icon: statusIcon(tone),
-                            ),
-                          ),
-                        ),
-                        if (state.sample) const Badge('Sample Data'),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    QuotaRing(percent, caption: 'Session left'),
-                    const SizedBox(height: 20),
-                    Badge(
-                      reset == null
-                          ? 'Reset time unavailable'
-                          : session!.expiredAt(now)
-                          ? 'Reset window passed'
-                          : 'Resets in ${countdown(reset, now)}',
-                      tone: Tone.reset,
-                      icon: Icons.autorenew,
-                    ),
-                    if (session != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'Recorded ${age(session.recordedAt, now).toLowerCase()}',
-                        style: mono(context),
-                      ),
-                    ],
-                  ],
+              if (fromProviders)
+                Panel(child: summary)
+              else
+                _HeroPanel(
+                  tag: 'overview/${service.name}/${widget.account ?? 'manual'}',
+                  child: summary,
                 ),
-              ),
               Text(
                 'Quota buckets',
                 style: Theme.of(context).textTheme.titleLarge,

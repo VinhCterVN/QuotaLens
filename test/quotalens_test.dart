@@ -497,11 +497,31 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      Rect panel(Finder child) => tester.getRect(
+        find.ancestor(of: child, matching: find.byType(Panel)).first,
+      );
+      // The whole card grows into the detail card, and shrinks on the way back.
+      final card = panel(find.text('Anthropic Claude'));
       await tester.tap(find.text('Anthropic Claude').first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final flying = panel(find.byType(QuotaRing));
       await tester.pumpAndSettle();
+      final detail = panel(find.byType(QuotaRing));
+      expect([flying.left, flying.width], [card.left, card.width]);
+      expect(flying.top, inExclusiveRange(detail.top, card.top));
       expect(find.text('Quota buckets'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        panel(find.byType(QuotaRing)).top,
+        inExclusiveRange(detail.top, card.top),
+      );
       await tester.pumpAndSettle();
+      expect(panel(find.text('Anthropic Claude')), card);
       await tester.tap(find.text('Analytics').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 65));
